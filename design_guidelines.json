@@ -1,0 +1,158 @@
+{
+  "theme": "dark",
+  "archetype": "Swiss & High-Contrast (Archetype 4) - IDE Variant",
+  "description": "A highly professional, dense, dark-mode IDE interface for 3D generation. The UI must recede to let the React Three Fiber viewport shine. Avoid large bubbly elements, heavily rounded corners, and generic SaaS gradients. Focus on 1px borders, monospace accents, and highly functional layouts.",
+  "colors": {
+    "background": {
+      "default": "#09090B",
+      "surface": "#18181B",
+      "panel": "#141414",
+      "viewport_canvas": "#000000"
+    },
+    "border": {
+      "default": "#27272A",
+      "subtle": "#18181B",
+      "active": "#3F3F46"
+    },
+    "text": {
+      "primary": "#FAFAFA",
+      "secondary": "#A1A1AA",
+      "muted": "#71717A",
+      "code": "#38BDF8"
+    },
+    "brand": {
+      "primary": "#478CBF",
+      "primary_hover": "#36729F",
+      "ai_accent": "#00E5FF",
+      "success": "#10B981"
+    }
+  },
+  "typography": {
+    "font_families": {
+      "ui": "'IBM Plex Sans', sans-serif",
+      "mono": "'JetBrains Mono', monospace",
+      "headings": "'IBM Plex Sans', sans-serif"
+    },
+    "scale": {
+      "xs": "text-[11px] uppercase tracking-wider",
+      "sm": "text-xs",
+      "base": "text-sm",
+      "lg": "text-base",
+      "xl": "text-lg",
+      "2xl": "text-xl font-medium tracking-tight"
+    },
+    "rules": [
+      "No Inter or Roboto.",
+      "Use JetBrains Mono for scene hierarchy labels, coordinates, and JSON output.",
+      "All panel headers should be size 'xs', uppercase, with tracking-wider.",
+      "Line-height must be tight (leading-none for UI labels, leading-snug for chat)."
+    ]
+  },
+  "layout": {
+    "structure": "Three-pane IDE Layout",
+    "container": "h-screen w-screen overflow-hidden flex flex-col bg-[#09090B] text-[#FAFAFA]",
+    "grid_system": {
+      "top_bar": "h-12 border-b border-[#27272A] flex items-center justify-between px-4 shrink-0",
+      "main_workspace": "flex-1 flex overflow-hidden",
+      "left_sidebar": "w-64 border-r border-[#27272A] flex flex-col bg-[#141414]",
+      "center_viewport": "flex-1 bg-black relative",
+      "right_sidebar": "w-80 border-l border-[#27272A] flex flex-col bg-[#141414]"
+    },
+    "rules": [
+      "The layout must never scroll at the document body level.",
+      "Inner panels must use overflow-y-auto where necessary.",
+      "Scrollbars must be custom, ultra-thin, and dark (no native browser scrollbars)."
+    ]
+  },
+  "components": {
+    "top_bar": {
+      "style": "bg-transparent, minimal",
+      "elements": "Project Name (JetBrains Mono text-xs text-[#A1A1AA]), Export to Godot Button"
+    },
+    "export_button": {
+      "style": "bg-[#478CBF] hover:bg-[#36729F] text-white text-xs px-3 py-1.5 rounded-sm flex items-center gap-2 transition-colors",
+      "icon": "Download or Export icon (Phosphor/Lucide)"
+    },
+    "ai_chat_panel": {
+      "container": "flex-1 flex flex-col p-4 gap-4",
+      "message_user": "bg-[#27272A] p-3 rounded-md text-sm border border-[#3F3F46]",
+      "message_ai": "bg-transparent p-3 rounded-md text-sm border-l-2 border-[#00E5FF] pl-3",
+      "input_box": "mt-auto bg-[#09090B] border border-[#27272A] rounded-md p-2 flex items-center focus-within:border-[#478CBF]"
+    },
+    "asset_library": {
+      "card": "border border-[#27272A] bg-[#18181B] hover:bg-[#27272A] p-2 flex items-center gap-2 cursor-pointer transition-colors rounded-sm",
+      "text": "text-xs text-[#A1A1AA] font-mono",
+      "grid": "grid grid-cols-2 gap-2 p-2"
+    },
+    "scene_hierarchy": {
+      "node": "flex items-center gap-2 text-xs font-mono text-[#A1A1AA] py-1 px-2 hover:bg-[#27272A] cursor-pointer"
+    },
+    "viewport_chrome": {
+      "overlay_badges": "absolute top-4 left-4 flex gap-2",
+      "badge": "bg-[#18181B]/80 backdrop-blur-md border border-[#27272A] px-2 py-1 text-[10px] uppercase font-mono tracking-widest rounded-sm text-[#A1A1AA]"
+    }
+  },
+  "spacing": {
+    "scale": {
+      "panel_padding": "p-4",
+      "element_gap": "gap-2",
+      "section_gap": "gap-6"
+    },
+    "rules": [
+      "Use extremely tight spacing for developer tools. Avoid excessive padding.",
+      "Border radiuses must be max 'rounded-sm' (2px to 4px) to look sharp and technical."
+    ]
+  },
+  "motion": {
+    "rules": [
+      "Do not use bouncy or slow animations.",
+      "Hover states should be fast: transition-colors duration-150 ease-out.",
+      "Use subtle opacity fades for entering/exiting nodes in the hierarchy."
+    ]
+  },
+  "media": {
+    "images": [
+      {
+        "category": "3D Abstract Geometry Reference",
+        "url": "https://images.unsplash.com/photo-1622737133809-d95047b9e673?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2OTF8MHwxfHNlYXJjaHwxfHxkYXJrJTIwYWJzdHJhY3QlMjAzZCUyMGdlb21ldHJ5fGVufDB8fHx8MTc4MjQzOTQyM3ww&ixlib=rb-4.1.0&q=85",
+        "description": "Floating cubes, suitable for asset library thumbnails or landing page hero."
+      },
+      {
+        "category": "Dark IDE Interface Reference",
+        "url": "https://images.pexels.com/photos/256502/pexels-photo-256502.jpeg",
+        "description": "Code lines on a dark monitor, setting the mood for the AI generation view."
+      },
+      {
+        "category": "Hardware / Engine Render Reference",
+        "url": "https://images.pexels.com/photos/4581816/pexels-photo-4581816.jpeg",
+        "description": "GPU image, can be used for loading states or project dashboard banners."
+      },
+      {
+        "category": "AI Robot Conceptual Image",
+        "url": "https://images.pexels.com/photos/8438880/pexels-photo-8438880.jpeg",
+        "description": "Robotic arm, indicating the AI scene builder concept."
+      },
+      {
+        "category": "Engine UI Layout Reference",
+        "url": "https://images.unsplash.com/photo-1621361356099-704eb70d9f0f?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2OTF8MHwxfHNlYXJjaHwxfHwzZCUyMGdhbWUlMjBlbmdpbmUlMjBpbnRlcmZhY2V8ZW58MHx8fHwxNzgyNDM5NDI0fDA&ixlib=rb-4.1.0&q=85",
+        "description": "Dark screen panels, representing the 3 pane structure."
+      }
+    ]
+  },
+  "testing": {
+    "rules": [
+      "All interactive elements MUST include data-testid attribute.",
+      "data-testid should be kebab-case and role-based (e.g., data-testid='export-godot-button')."
+    ]
+  },
+  "instructions_to_main_agent": [
+    "Install Google Fonts for IBM Plex Sans and JetBrains Mono.",
+    "Do NOT use HTML components for dropdowns or modals, use Shadcn and heavily customize it to fit the 1px border IDE look.",
+    "Use Phosphor icons (yarn add @phosphor-icons/react) for sharp, technical icons.",
+    "Implement the 3D Viewport using @react-three/fiber and @react-three/drei (OrbitControls are required).",
+    "Set the viewport background color to '#000000'.",
+    "Build the application using standard React .js and .jsx files. Do not use TypeScript.",
+    "Make sure all components fit within h-screen w-screen without window scrolling.",
+    "Ensure 'Export to Godot' button is prominently located in the top right of the Top Bar."
+  ]
+}
