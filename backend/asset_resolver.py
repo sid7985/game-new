@@ -41,7 +41,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["asset-resolution"])
 
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
-NANO_BANANA_MODEL = "gemini-2.5-flash-image-preview"
+NANO_BANANA_MODEL = os.environ.get(
+    "NANO_BANANA_MODEL", "gemini-3.1-flash-image-preview"
+)
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 

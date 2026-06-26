@@ -153,8 +153,16 @@ export default function AssetManager({
       byName.set(created.filename, created);
       onAssetsChange(Array.from(byName.values()));
     } catch (e) {
-      const detail = e?.response?.data?.detail || e?.message || "Generation failed";
-      setError(String(detail));
+      const data = e?.response?.data;
+      const detail =
+        (data && typeof data === "object" && data.detail) ||
+        (typeof data === "string" && data.length < 200 && data) ||
+        e?.message;
+      const friendly =
+        e?.response?.status >= 500 && !data?.detail
+          ? "AI generation temporarily unavailable. Please try again."
+          : detail || "Generation failed";
+      setError(String(friendly));
     } finally {
       setGenerating(false);
     }
