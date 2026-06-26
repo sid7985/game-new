@@ -1,181 +1,179 @@
 """
-Standalone validation script for the Python Godot generator.
-
-Run:  python -m backend.godot_generator.test_pipeline
-   or: python /app/backend/godot_generator/test_pipeline.py
-
-Verifies:
-  1. A mock GameSceneSpec passes schema validation.
-  2. The translator produces a non-empty .tscn whose load_steps match
-     the number of resources we declared.
-  3. The .zip contains project.godot, <SceneName>.tscn, scripts/main.gd,
-     and any referenced scripts/assets.
-  4. The generated .tscn parses with a minimal structural sanity check
-     (balanced [node ...] / [sub_resource ...] / [ext_resource ...] blocks,
-     no Python None / null leaking into the output).
+Pipeline validation for v1.1 (2D + audio + particles + user assets).
+Run: python /app/backend/godot_generator/test_pipeline.py
 """
-
 from __future__ import annotations
 import io
-import json
-import os
 import re
 import sys
 import zipfile
 from pathlib import Path
 
-# Allow running directly: python /app/backend/godot_generator/test_pipeline.py
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.godot_generator.schema import validate_spec  # noqa: E402
-from backend.godot_generator.translator import generate_tscn  # noqa: E402
+from backend.godot_generator.schema import (  # noqa: E402
+    validate_spec, parse_llm_payload, AskUserResponse, GameSceneSpec
+)
 from backend.godot_generator.project import generate_godot_project_zip  # noqa: E402
 
 
-MOCK_SPEC = {
-    "schema_version": "1.0",
+# ---------- 3D test ----------
+
+SPEC_3D = {
+    "schema_version": "1.1",
+    "dimension": "3D",
     "project_name": "PlatformerDemo",
     "scene_name": "Main",
-    "description": "Test scene: player capsule, enemy cube, ground plane, light, camera.",
-    "environment": {
-        "sky_color": "#1a1a2e",
-        "ambient_color": "#202030",
-        "ambient_energy": 0.5,
-    },
-    "camera": {
-        "position": {"x": 0, "y": 6, "z": 10},
-        "look_at": {"x": 0, "y": 1, "z": 0},
-    },
+    "description": "3D scene: player capsule, robot guard, jump sound.",
+    "camera": {"position": {"x": 0, "y": 6, "z": 10}, "look_at": {"x": 0, "y": 1, "z": 0}},
     "nodes": [
-        {
-            "id": "ground",
-            "name": "Ground",
-            "kind": "StaticBody3D",
-            "asset": "plane",
-            "position": {"x": 0, "y": 0, "z": 0},
-            "scale":    {"x": 2, "y": 1, "z": 2},
-            "material": {"color": "#3a4a5a", "roughness": 0.9},
-        },
-        {
-            "id": "player",
-            "name": "Player",
-            "kind": "CharacterBody3D",
-            "asset": "capsule",
-            "position": {"x": 0, "y": 1, "z": 0},
-            "material": {"color": "#3498db", "metallic": 0.2},
-            "script": (
-                "extends CharacterBody3D\n\n"
-                "const SPEED = 5.0\n"
-                "const JUMP_VELOCITY = 4.5\n\n"
-                "func _physics_process(delta):\n"
-                "\tif not is_on_floor():\n"
-                "\t\tvelocity.y -= 9.8 * delta\n"
-                "\tmove_and_slide()\n"
-            ),
-        },
-        {
-            "id": "enemy",
-            "name": "Enemy",
-            "kind": "RigidBody3D",
-            "asset": "cube",
-            "position": {"x": 3, "y": 1, "z": 0},
-            "material": {"color": "#e74c3c", "emission": "#330000"},
-        },
-        {
-            "id": "robot",
-            "name": "Robot",
-            "kind": "Node3D",
-            "asset": "robot.glb",
-            "position": {"x": -3, "y": 0, "z": 0},
-        },
-        {
-            "id": "sun",
-            "name": "Sun",
-            "kind": "DirectionalLight3D",
-            "position": {"x": 0, "y": 10, "z": 5},
-            "rotation": {"x": -45, "y": 30, "z": 0},
-            "light_color": "#fff5e0",
-            "light_energy": 1.2,
-        },
+        {"id": "ground", "name": "Ground", "kind": "StaticBody3D", "asset": "plane",
+         "scale": {"x": 2, "y": 1, "z": 2},
+         "material": {"color": "#3a4a5a", "roughness": 0.9}},
+        {"id": "player", "name": "Player", "kind": "CharacterBody3D", "asset": "capsule",
+         "position": {"x": 0, "y": 1, "z": 0},
+         "material": {"color": "#3498db"},
+         "script": "extends CharacterBody3D\n\nfunc _physics_process(d):\n\tmove_and_slide()\n"},
+        {"id": "robot", "name": "Robot", "kind": "Node3D", "asset": "robot.glb",
+         "position": {"x": -3, "y": 0, "z": 0}},
+        {"id": "jump_sfx", "name": "JumpSfx", "kind": "AudioStreamPlayer",
+         "audio_stream": "jump.wav", "audio_autoplay": False, "audio_volume_db": -6},
+        {"id": "smoke", "name": "Smoke", "kind": "GPUParticles3D",
+         "position": {"x": 0, "y": 2, "z": 0},
+         "particles_amount": 50, "particles_color": "#cccccc",
+         "particles_lifetime": 1.5},
+        {"id": "sun", "name": "Sun", "kind": "DirectionalLight3D",
+         "position": {"x": 0, "y": 10, "z": 5},
+         "rotation": {"x": -45, "y": 30, "z": 0},
+         "light_color": "#fff5e0", "light_energy": 1.2},
     ],
 }
 
 
-def _check(cond: bool, msg: str) -> None:
-    status = "PASS" if cond else "FAIL"
-    print(f"  [{status}] {msg}")
+SPEC_2D = {
+    "schema_version": "1.1",
+    "dimension": "2D",
+    "project_name": "PlatformerDemo2D",
+    "scene_name": "Main",
+    "description": "2D side-scroller with sprite player.",
+    "camera": {"position": {"x": 0, "y": 0, "z": 0}, "look_at": {"x": 0, "y": 0, "z": 0}},
+    "environment": {"sky_color": "#87CEEB", "ambient_color": "#404060", "ambient_energy": 0.3},
+    "nodes": [
+        {"id": "player", "name": "Player", "kind": "CharacterBody2D",
+         "position": {"x": 100, "y": 300, "z": 0},
+         "texture": "player.png",
+         "script": "extends CharacterBody2D\n\nconst SPEED = 200\n\nfunc _physics_process(d):\n\tmove_and_slide()\n"},
+        {"id": "ground", "name": "Ground", "kind": "StaticBody2D",
+         "position": {"x": 0, "y": 500, "z": 0}},
+        {"id": "music", "name": "Music", "kind": "AudioStreamPlayer",
+         "audio_stream": "background_music.wav",
+         "audio_autoplay": True, "audio_loop": True, "audio_volume_db": -10},
+        {"id": "cam", "name": "MainCamera", "kind": "Camera2D",
+         "position": {"x": 100, "y": 300, "z": 0}},
+    ],
+}
+
+
+ASK_USER_PAYLOAD = {
+    "action": "ask_user",
+    "question": "You asked to use 'texture.wav' as a material, but it's an audio file. Did you mean to use it as background music?",
+}
+
+
+def _ok(cond: bool, msg: str) -> None:
+    print(f"  [{'PASS' if cond else 'FAIL'}] {msg}")
     if not cond:
         raise AssertionError(msg)
 
 
-def main() -> int:
-    print("==== AI GameForge :: Godot Pipeline Validation ====\n")
-
-    # 1. Schema validation
-    print("1) Schema validation")
-    spec = validate_spec(MOCK_SPEC)
-    _check(spec.project_name == "PlatformerDemo", "project_name parsed")
-    _check(len(spec.nodes) == 5, "five top-level nodes")
-    _check(spec.nodes[1].script is not None, "player script preserved")
-
-    # 2. Translator output
-    print("\n2) Translator output (.tscn)")
-    tscn, scripts = generate_tscn(spec)
-    _check(tscn.startswith("[gd_scene"), ".tscn starts with [gd_scene] header")
-    _check("format=3" in tscn, "Godot 4 format=3 declared")
-    _check("Color(" in tscn, "Color literals present")
-    _check("Transform3D(" in tscn, "Transform3D literals present")
-    _check("None" not in tscn, "no leaking Python None")
-    _check("null" not in tscn, "no leaking JSON null")
-    _check("undefined" not in tscn, "no leaking JS undefined")
-
-    # load_steps sanity: count occurrences
-    ext_count = len(re.findall(r"\[ext_resource ", tscn))
-    sub_count = len(re.findall(r"\[sub_resource ", tscn))
-    node_count = len(re.findall(r"\[node ", tscn))
-    print(f"     -> {ext_count} ext_resource, {sub_count} sub_resource, {node_count} node blocks")
-    load_steps_match = re.search(r"load_steps=(\d+)", tscn)
-    _check(load_steps_match is not None, "load_steps declared in header")
-    declared = int(load_steps_match.group(1))
-    _check(declared >= ext_count + sub_count, "load_steps >= ext + sub resources")
-
-    _check("Player" in tscn and "Enemy" in tscn and "Ground" in tscn,
-           "all top-level node names emitted")
-    _check("ExtResource(" in tscn, "script ext resource referenced in scene")
-    _check("res://scripts/player.gd" in tscn, "player.gd ext path present")
-    _check("res://assets/robot.glb" in tscn, "robot.glb ext path present")
-    _check("player.gd" in scripts, "player.gd source captured")
-    _check("extends CharacterBody3D" in scripts["player.gd"],
-           "player.gd contains extends CharacterBody3D")
-
-    # 3. Zip output
-    print("\n3) Zip packaging")
-    zbytes = generate_godot_project_zip(spec)
-    _check(len(zbytes) > 0, "zip is non-empty")
-    z = zipfile.ZipFile(io.BytesIO(zbytes))
-    names = set(z.namelist())
-    print("     -> zip contents:")
+def test_3d():
+    print("\n=== 3D scene ===")
+    spec = validate_spec(SPEC_3D)
+    _ok(spec.dimension == "3D", "dimension parsed as 3D")
+    z = generate_godot_project_zip(spec, project_id="proj_test_3d")
+    zf = zipfile.ZipFile(io.BytesIO(z))
+    names = set(zf.namelist())
+    print("  zip contents:")
     for n in sorted(names):
-        print(f"          {n}")
-    _check("project.godot" in names, "project.godot present")
-    _check("Main.tscn" in names, "Main.tscn present")
-    _check("scripts/main.gd" in names, "scripts/main.gd present")
-    _check("scripts/player.gd" in names, "scripts/player.gd present")
-    _check(
-        any(n.startswith("assets/robot.glb") for n in names),
-        "robot.glb (or .MISSING placeholder) bundled",
+        print(f"    {n}")
+    _ok("project.godot" in names, "project.godot present")
+    _ok("Main.tscn" in names, "Main.tscn present")
+    _ok("scripts/player.gd" in names, "scripts/player.gd present")
+    _ok("assets/robot.glb" in names, "robot.glb bundled")
+    _ok("assets/audio/jump.wav" in names, "jump.wav bundled (audio)")
+
+    tscn = zf.read("Main.tscn").decode("utf-8")
+    _ok("[gd_scene" in tscn and "format=3" in tscn, "tscn header OK")
+    _ok('type="AudioStream"' in tscn, "AudioStream ext_resource emitted")
+    _ok('type="GPUParticles3D"' in tscn, "GPUParticles3D node emitted")
+    _ok("ParticleProcessMaterial" in tscn, "particle material sub_resource emitted")
+    _ok("Transform3D" in tscn, "3D transforms emitted")
+    _ok("Transform2D" not in tscn, "no 2D transforms in 3D scene")
+    _ok("None" not in tscn and "null" not in tscn, "no Python None / JSON null leak")
+
+
+def test_2d():
+    print("\n=== 2D scene ===")
+    spec = validate_spec(SPEC_2D)
+    _ok(spec.dimension == "2D", "dimension parsed as 2D")
+    # Reference a user-uploaded texture
+    z = generate_godot_project_zip(
+        spec,
+        project_id="proj_test_2d",
+        user_filenames=["player.png"],  # advertised as uploaded
     )
-    _check("README.md" in names, "README.md present")
+    zf = zipfile.ZipFile(io.BytesIO(z))
+    names = set(zf.namelist())
+    print("  zip contents:")
+    for n in sorted(names):
+        print(f"    {n}")
 
-    # 4. Cross-check: re-extract Main.tscn from the zip and re-validate text
-    main_tscn = z.read("Main.tscn").decode("utf-8")
-    _check(main_tscn == tscn, "Main.tscn in zip matches translator output")
+    _ok("Main.tscn" in names, "Main.tscn present")
+    _ok("assets/audio/background_music.wav" in names, "background_music.wav bundled")
+    # player.png was advertised but the file isn't actually on disk -- we expect
+    # a MISSING breadcrumb (this validates the missing-file path).
+    _ok(
+        any(n.startswith("assets/missing/player.png") for n in names),
+        "missing user file gets a placeholder breadcrumb",
+    )
 
+    tscn = zf.read("Main.tscn").decode("utf-8")
+    _ok("[gd_scene" in tscn and "format=3" in tscn, "tscn header OK")
+    _ok('type="Node2D"' in tscn, "Node2D root emitted")
+    _ok("Transform2D" in tscn, "2D transforms emitted")
+    _ok("Transform3D" not in tscn, "no 3D transforms in 2D scene")
+    _ok('type="Camera2D"' in tscn, "Camera2D emitted")
+    _ok('type="CharacterBody2D"' in tscn, "CharacterBody2D emitted")
+    _ok("ColorRect" in tscn, "2D background rect emitted")
+    _ok('type="Texture2D"' in tscn, "Texture2D ext_resource emitted for sprite")
+    _ok("None" not in tscn and "null" not in tscn, "no None / null leak")
+
+
+def test_ask_user():
+    print("\n=== ask_user payload ===")
+    parsed = parse_llm_payload(ASK_USER_PAYLOAD)
+    _ok(isinstance(parsed, AskUserResponse), "parsed as AskUserResponse")
+    _ok("audio file" in parsed.question, "question text preserved")
+
+
+def test_dimension_coercion():
+    print("\n=== dimension fallbacks ===")
+    spec = validate_spec({**SPEC_3D, "dimension": "garbage"})
+    _ok(spec.dimension == "3D", "invalid dimension falls back to 3D")
+    spec = validate_spec({**SPEC_2D, "dimension": "2d"})  # case-insensitive
+    _ok(spec.dimension == "2D", "lower-case '2d' accepted")
+
+
+def main():
+    print("==== AI GameForge :: Pipeline Validation v1.1 ====")
+    test_3d()
+    test_2d()
+    test_ask_user()
+    test_dimension_coercion()
     print("\n==== ALL CHECKS PASSED ====")
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

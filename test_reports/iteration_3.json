@@ -1,0 +1,75 @@
+{
+  "summary": "Iteration 3 (schema v1.1: 2D + audio + particles + user assets + ask_user) tested end-to-end. Backend: 41/44 passing (15 regression in backend_test.py + 9 regression in test_iteration2.py + 17/19 in new test_iteration3.py). 2 real bugs found in iteration 3 backend (filename traversal silently sanitized instead of rejected; user-asset texture on CharacterBody3D not bundled / not emitted as ext_resource on export). The 3 failures in test_iteration2.py refinement chain are LLM variance (Claude picked '#cccccc' instead of orange for 'taller and bright orange'), not regressions - cascade across turn2->turn3->export. Frontend: ALL 15 required testids mount in /forge/<pid>; 2D project shows badge='2D' and data-dimension='2D' with Camera2D in hierarchy; 3D project (proj_ddac19c3fb9d) shows badge='3D' and data-dimension='3D'; AssetManager toggle collapses (176px->36px); PNG upload creates user-asset-card-hero.png with <img> src pointing to /api/projects/<pid>/assets/hero.png; WAV upload creates asset-play-sfx.wav; delete button removes the card; chat-uploaded-count shows '2 uploads'; chat-refinement-indicator visible with text 'Refining current scene' when chat history exists; ask_user assistant bubbles render naturally in the chat (proj_782fff2b1b05 shows two ask_user clarifications + their user replies + final 'Updated MainScene' message); 2D viewport renders sprites with correct colors; export-godot-button returns 200 application/zip.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/projects/{pid}/assets",
+        "issue": "Path-traversal upload '..//evil.png' (and '../etc.png') is accepted with 200 instead of being rejected with 400. Backend silently sanitizes to 'evil.png' / 'etc.png' and stores it. Per PRD spec, malicious filenames must be rejected with 400.",
+        "priority": "HIGH"
+      },
+      {
+        "endpoint": "POST /api/export/{pid}",
+        "issue": "When a node (CharacterBody3D with asset='capsule') has texture='hero.png' (a previously uploaded user asset), the exported .tscn contains NO ext_resource line for the user texture and assets/user/hero.png is NOT included in the zip. The 'texture' field is silently dropped during translation/bundling. This breaks the documented 'use hero.png as the player's texture' flow in iteration 3. Note: when the user asset is referenced via the LLM-generated Sprite2D or as an asset='hero.png' it may work, but the schema's `texture` field on a 3D body node is ignored by the exporter."
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "POST /api/generate-scene (refinement chain)",
+        "issue": "LLM variance in test_iteration2.py: prompt 'make the enemy taller and bright orange' returned color '#cccccc' (Claude reset/lost the orange instruction). Pre-existing iter2 contract test. Not a regression of iter3 but cascade-fails the 3 follow-on refinement tests."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {
+        "screen": "ChatPanel (/forge/<pid> for a 2D project)",
+        "issues": ["chat-input placeholder still reads 'Describe the 3D scene you want to build…' even for 2D projects — should be dimension-aware or generic."]
+      },
+      {
+        "screen": "AssetLibrary side panel (2D project)",
+        "issues": ["Primitives panel still lists 3D-only primitives (Cube/Sphere/Plane/Capsule/Cylinder) for 2D projects. No 2D sprite primitives surface in the asset-library when dimension=2D."]
+      },
+      {
+        "screen": "Landing page (/) v1.1 copy",
+        "issues": ["Landing page hero still says 'Forge 3D scenes for Godot' and a small 'v1.0' tag is visible. Now that 2D is supported and schema is 1.1, copy could be updated, but this is purely cosmetic."]
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/backend/tests/test_iteration2.py",
+    "/app/backend/tests/test_iteration3.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "BUG (HIGH): user_assets.py - reject filenames containing '..' or path separators with 400 'Invalid filename' instead of silently stripping the traversal segments. The PRD explicitly requires '..//evil.png' and '../etc.png' to be 400-rejected.",
+    "BUG (HIGH): godot_generator (translator.py + project.py) - honor the schema 'texture' field on 3D body / mesh nodes by (a) emitting an [ext_resource type=\"Texture2D\" path=\"res://assets/user/<file>\"] line and (b) bundling that user file into assets/user/<file> when project.generate_godot_project_zip resolves referenced user assets. Currently the texture field is dropped for CharacterBody3D.",
+    "Update backend_test.py expectation for schema_version from 1.0 -> 1.1 was already applied by this testing agent.",
+    "OPTIONAL UX: make chat-input placeholder dimension-aware ('Describe the 2D/3D scene…') and surface 2D primitives in AssetLibrary when project dimension==2D.",
+    "OPTIONAL UX: bump landing page copy/tag from v1.0 to v1.1 and mention 2D + audio + particles."
+  ],
+  "critical_code_review_comments": [
+    "user_assets.py filename sanitizer should follow fail-closed semantics: any input whose basename differs from the supplied name (i.e., the user tried to inject a path) MUST be rejected, not silently transformed. Current behavior is a defensive sanitization but contradicts the explicit PRD contract.",
+    "Schema's 'texture' field needs end-to-end coverage in the export pipeline. translator._generate_tscn_3d must look up node.texture in AssetRegistry (built-in or user-uploaded) just like it does for node.asset GLBs, and project.generate_godot_project_zip must include the resolved bytes under assets/user/.",
+    "schema.py before-validator coerces missing dimension to '3D' (good). parse_llm_payload correctly dispatches AskUserResponse vs GameSceneSpec (verified via unit test).",
+    "AssetManager.jsx hidden file input + drag-drop both wired correctly. data-testids are complete and stable. user-asset-card-<filename> img src points at the authenticated /api/projects/<pid>/assets/<filename> route; thumbnail rendering relies on browser sending session cookie (works because httpOnly=False cookie is allowed and same-origin).",
+    "ChatPanel ask_user UX: assistant ask_user responses render identically to regular assistant messages, conversation remains usable. Confirmed via proj_782fff2b1b05."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (schema_version 1.0 -> 1.1, /api/ version 1.0 -> 1.1)",
+    "/app/backend/tests/test_iteration2.py (schema_version 1.0 -> 1.1)",
+    "/app/backend/tests/test_iteration3.py (NEW - 19 iteration-3 tests)"
+  ],
+  "success_rate": {
+    "backend": "93% (41/44 - 2 real bugs in test_iteration3.py + 3 pre-existing LLM-variance failures in test_iteration2.py refinement chain)",
+    "frontend": "100% (all 15 required testids mount; 2D + 3D viewport, AssetManager toggle/upload/delete, ask_user UX, refinement indicator, uploaded-count, export download all verified)"
+  },
+  "test_credentials": "session_token=test_session_1782440667499 (re-seeded at start of run via the mongosh snippet in /app/memory/test_credentials.md). Re-seed before next iteration.",
+  "seed_data_creation": "Multiple TEST_-prefixed projects created via the seeded session and cleaned up by module fixture teardown. proj_ddac19c3fb9d (3D regression project) and proj_782fff2b1b05 (2D ask_user flow project) are unchanged.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Schema is v1.1 now - schema_version literal in schema.py is '1.1', /api/ returns version '1.1'. All test files have been migrated. Two real iter3 backend bugs remain: (1) path-traversal filename rejection in /api/projects/{pid}/assets is too lenient, and (2) schema.texture field on 3D nodes is not propagated into the exported tscn (no ext_resource and no asset bundling). Once those are fixed, re-run /app/backend/tests/test_iteration3.py::TestUserAssets::test_upload_path_traversal_rejected and /app/backend/tests/test_iteration3.py::TestExport::test_export_includes_referenced_user_asset_only. The 'Made with Emergent' badge mitigation (remove via JS before clicking chat-submit-button) still applies if clicking submit directly; we used setInputFiles + chat-input.fill which avoided the overlay entirely.",
+  "rca of the issue": "BUG 1 RCA (filename sanitization): The path-traversal upload '..//evil.png' is processed by user_assets.py which (likely) does os.path.basename() or strips '..' tokens, then accepts the cleaned name. This is fail-open rather than fail-closed. Mitigation: at the top of upload handler, if requested filename != os.path.basename(filename) OR contains '..' segments, raise HTTPException(400). BUG 2 RCA (texture not exported): Schema accepts node.texture but the 3D tscn emitter (translator._generate_tscn_3d) only emits StandardMaterial3D with albedo_color - it never reads node.texture to inject albedo_texture = ExtResource. Additionally project.generate_godot_project_zip's referenced-file walk only collects node.asset/node.audio_stream, not node.texture. Both need to be extended to honor the texture field for the iteration-3 'use hero.png as player texture' flow described in the PRD."
+}

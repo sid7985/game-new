@@ -1,5 +1,6 @@
 """
 Project + scene persistence and Godot export.
+v1.1: handles ask_user LLM responses and bundles user-uploaded assets.
 """
 
 from __future__ import annotations
@@ -14,8 +15,11 @@ from pydantic import BaseModel, Field
 
 from auth import current_user
 from db import db
-from godot_generator.project import generate_godot_project_zip
-from godot_generator.schema import validate_spec
+from godot_generator import (
+    AskUserResponse,
+    generate_godot_project_zip,
+    validate_spec,
+)
 from llm_service import generate_scene_spec
 
 router = APIRouter(prefix="/api", tags=["projects"])
@@ -29,6 +33,13 @@ class ChatMessage(BaseModel):
     )
 
 
+class UserAsset(BaseModel):
+    filename: str
+    kind: str
+    size: int
+    uploaded_at: str
+
+
 class Project(BaseModel):
     project_id: str
     user_id: str
@@ -36,6 +47,7 @@ class Project(BaseModel):
     description: str = ""
     spec: dict
     chat_history: List[ChatMessage] = Field(default_factory=list)
+    user_assets: List[UserAsset] = Field(default_factory=list)
     created_at: str
     updated_at: str
 
@@ -49,19 +61,19 @@ class ProjectSummary(BaseModel):
 
 class CreateProjectRequest(BaseModel):
     name: Optional[str] = None
+    dimension: Optional[str] = None  # "2D" or "3D"
 
 
 class GenerateSceneRequest(BaseModel):
     project_id: str
     prompt: str
-    # Optional: client-side current scene snapshot. If omitted, the server
-    # falls back to the project's stored spec. Either way, on refinement
-    # turns (chat_history non-empty) the current scene is passed to the LLM.
     current_spec: Optional[dict] = None
 
 
 class GenerateSceneResponse(BaseModel):
-    spec: dict
+    # Either spec OR ask_user is populated.
+    spec: Optional[dict] = None
+    ask_user: Optional[str] = None  # the question text
     assistant_message: str
     chat_history: List[ChatMessage]
     is_refinement: bool = False
@@ -71,41 +83,62 @@ class UpdateSpecRequest(BaseModel):
     spec: dict
 
 
-DEFAULT_SPEC = {
-    "schema_version": "1.0",
-    "project_name": "AIGameForgeProject",
-    "scene_name": "Main",
-    "description": "An empty starter scene.",
-    "environment": {
-        "sky_color": "#0b0b14",
-        "ambient_color": "#1a1a2e",
-        "ambient_energy": 0.4,
-    },
-    "camera": {
-        "position": {"x": 0, "y": 5, "z": 9},
-        "look_at": {"x": 0, "y": 0.5, "z": 0},
-    },
-    "nodes": [
-        {
-            "id": "ground",
-            "name": "Ground",
-            "kind": "StaticBody3D",
-            "asset": "plane",
-            "position": {"x": 0, "y": 0, "z": 0},
-            "scale": {"x": 2, "y": 1, "z": 2},
-            "material": {"color": "#1f2933", "roughness": 0.9},
+def _default_spec(dimension: str = "3D") -> dict:
+    if dimension == "2D":
+        return {
+            "schema_version": "1.1",
+            "dimension": "2D",
+            "project_name": "AIGameForgeProject",
+            "scene_name": "Main",
+            "description": "An empty 2D starter scene.",
+            "environment": {
+                "sky_color": "#87CEEB",
+                "ambient_color": "#1a1a2e",
+                "ambient_energy": 0.4,
+            },
+            "camera": {
+                "position": {"x": 640, "y": 360, "z": 0},
+                "look_at": {"x": 640, "y": 360, "z": 0},
+            },
+            "nodes": [
+                {
+                    "id": "cam",
+                    "name": "MainCamera",
+                    "kind": "Camera2D",
+                    "position": {"x": 640, "y": 360, "z": 0},
+                },
+            ],
+        }
+    return {
+        "schema_version": "1.1",
+        "dimension": "3D",
+        "project_name": "AIGameForgeProject",
+        "scene_name": "Main",
+        "description": "An empty starter scene.",
+        "environment": {
+            "sky_color": "#0b0b14",
+            "ambient_color": "#1a1a2e",
+            "ambient_energy": 0.4,
         },
-        {
-            "id": "sun",
-            "name": "Sun",
-            "kind": "DirectionalLight3D",
-            "position": {"x": 4, "y": 8, "z": 4},
-            "rotation": {"x": -45, "y": 30, "z": 0},
-            "light_color": "#fff5e0",
-            "light_energy": 1.1,
+        "camera": {
+            "position": {"x": 0, "y": 5, "z": 9},
+            "look_at": {"x": 0, "y": 0.5, "z": 0},
         },
-    ],
-}
+        "nodes": [
+            {
+                "id": "ground", "name": "Ground", "kind": "StaticBody3D",
+                "asset": "plane", "position": {"x": 0, "y": 0, "z": 0},
+                "scale": {"x": 2, "y": 1, "z": 2},
+                "material": {"color": "#1f2933", "roughness": 0.9},
+            },
+            {
+                "id": "sun", "name": "Sun", "kind": "DirectionalLight3D",
+                "position": {"x": 4, "y": 8, "z": 4},
+                "rotation": {"x": -45, "y": 30, "z": 0},
+                "light_color": "#fff5e0", "light_energy": 1.1,
+            },
+        ],
+    }
 
 
 @router.get("/projects", response_model=List[ProjectSummary])
@@ -122,13 +155,17 @@ async def create_project(payload: CreateProjectRequest,
                          user: dict = Depends(current_user)):
     now = datetime.now(timezone.utc).isoformat()
     project_id = f"proj_{uuid.uuid4().hex[:12]}"
+    dim = (payload.dimension or "3D").upper()
+    if dim not in ("2D", "3D"):
+        dim = "3D"
     doc = {
         "project_id": project_id,
         "user_id": user["user_id"],
         "name": payload.name or "Untitled Scene",
         "description": "",
-        "spec": DEFAULT_SPEC,
+        "spec": _default_spec(dim),
         "chat_history": [],
+        "user_assets": [],
         "created_at": now,
         "updated_at": now,
     }
@@ -145,6 +182,7 @@ async def get_project(project_id: str, user: dict = Depends(current_user)):
     )
     if not doc:
         raise HTTPException(404, "Project not found")
+    doc.setdefault("user_assets", [])
     return Project(**doc)
 
 
@@ -171,6 +209,7 @@ async def update_spec(project_id: str, payload: UpdateSpecRequest,
     )
     if not res:
         raise HTTPException(404, "Project not found")
+    res.setdefault("user_assets", [])
     return Project(**res)
 
 
@@ -186,37 +225,56 @@ async def generate_scene(payload: GenerateSceneRequest,
 
     user_msg = ChatMessage(role="user", content=payload.prompt)
 
-    # Refinement turn = the project already has chat history. In that case
-    # we pass the current spec to the LLM so it can edit it. The client-
-    # supplied `current_spec` (if any) wins; otherwise we use the stored
-    # project spec.
     is_refinement = bool(project.get("chat_history"))
     current_spec_for_llm = None
     if is_refinement:
         current_spec_for_llm = payload.current_spec or project.get("spec")
 
+    user_asset_meta = project.get("user_assets", [])
+
     try:
-        spec, _ = await generate_scene_spec(
+        result, _raw = await generate_scene_spec(
             prompt=payload.prompt,
             session_id=payload.project_id,
             current_spec=current_spec_for_llm,
+            user_assets=user_asset_meta,
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"LLM call failed: {e}")
 
-    verb = "Updated" if is_refinement else "Generated"
-    assistant_summary = (
-        f"{verb} '{spec.scene_name}' with {len(spec.nodes)} top-level node(s)."
-    )
-    assistant_msg = ChatMessage(role="assistant", content=assistant_summary)
-
+    now = datetime.now(timezone.utc).isoformat()
     new_history = list(project.get("chat_history", []))
     new_history.append(user_msg.model_dump())
+
+    if isinstance(result, AskUserResponse):
+        # Save the question as an assistant chat message but DO NOT modify
+        # the scene. The client will display it and wait for a follow-up.
+        assistant_msg = ChatMessage(role="assistant", content=result.question)
+        new_history.append(assistant_msg.model_dump())
+        await db.projects.update_one(
+            {"project_id": payload.project_id, "user_id": user["user_id"]},
+            {"$set": {"chat_history": new_history, "updated_at": now}},
+        )
+        return GenerateSceneResponse(
+            spec=None,
+            ask_user=result.question,
+            assistant_message=result.question,
+            chat_history=[ChatMessage(**m) for m in new_history],
+            is_refinement=is_refinement,
+        )
+
+    # Otherwise: result is a GameSceneSpec.
+    spec = result
+    verb = "Updated" if is_refinement else "Generated"
+    assistant_summary = (
+        f"{verb} '{spec.scene_name}' ({spec.dimension}) with "
+        f"{len(spec.nodes)} top-level node(s)."
+    )
+    assistant_msg = ChatMessage(role="assistant", content=assistant_summary)
     new_history.append(assistant_msg.model_dump())
 
-    now = datetime.now(timezone.utc).isoformat()
     spec_dict = spec.model_dump()
     update_doc = {
         "spec": spec_dict,
@@ -224,7 +282,6 @@ async def generate_scene(payload: GenerateSceneRequest,
         "updated_at": now,
     }
     if not is_refinement:
-        # On the first prompt, adopt the AI-chosen project name.
         update_doc["name"] = spec.project_name
 
     await db.projects.update_one(
@@ -234,6 +291,7 @@ async def generate_scene(payload: GenerateSceneRequest,
 
     return GenerateSceneResponse(
         spec=spec_dict,
+        ask_user=None,
         assistant_message=assistant_summary,
         chat_history=[ChatMessage(**m) for m in new_history],
         is_refinement=is_refinement,
@@ -250,7 +308,10 @@ async def export_project(project_id: str, user: dict = Depends(current_user)):
         raise HTTPException(404, "Project not found")
 
     spec = validate_spec(project["spec"])
-    blob = generate_godot_project_zip(spec)
+    user_filenames = [a["filename"] for a in project.get("user_assets", [])]
+    blob = generate_godot_project_zip(
+        spec, project_id=project_id, user_filenames=user_filenames
+    )
     filename = f"{spec.project_name}.zip"
     return StreamingResponse(
         io.BytesIO(blob),

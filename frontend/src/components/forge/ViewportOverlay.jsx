@@ -4,9 +4,20 @@ import { CaretRight, Eye } from "@phosphor-icons/react";
 export default function ViewportOverlay({ spec, lastError }) {
   const env = spec?.environment || {};
   const nodeCount = (spec?.nodes || []).length;
+  const dimension = spec?.dimension || "3D";
   return (
     <>
       <div className="absolute top-4 left-4 flex gap-2 pointer-events-none">
+        <div
+          data-testid="viewport-badge-dimension"
+          className={`bg-[#18181B]/80 backdrop-blur-md border px-2 py-1 text-[10px] uppercase font-mono tracking-widest rounded-sm flex items-center gap-1.5 ${
+            dimension === "2D"
+              ? "border-[#FFB300]/40 text-[#FFB300]"
+              : "border-[#478CBF]/40 text-[#478CBF]"
+          }`}
+        >
+          {dimension}
+        </div>
         <div
           data-testid="viewport-badge-scene"
           className="bg-[#18181B]/80 backdrop-blur-md border border-[#27272A] px-2 py-1 text-[10px] uppercase font-mono tracking-widest rounded-sm text-[#A1A1AA] flex items-center gap-1.5"

@@ -4,6 +4,7 @@ import {
   exportProject,
   generateScene,
   getProject,
+  listUserAssets,
 } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
 import TopBar from "../components/forge/TopBar";
@@ -12,6 +13,7 @@ import SceneHierarchy from "../components/forge/SceneHierarchy";
 import ChatPanel from "../components/forge/ChatPanel";
 import Viewport from "../components/forge/Viewport";
 import ViewportOverlay from "../components/forge/ViewportOverlay";
+import AssetManager from "../components/forge/AssetManager";
 
 export default function ForgeWorkspace() {
   const { project_id } = useParams();
@@ -19,31 +21,36 @@ export default function ForgeWorkspace() {
   const { user, logout } = useAuth();
 
   const [project, setProject] = useState(null);
+  const [userAssets, setUserAssets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(null);
+  const [assetMgrCollapsed, setAssetMgrCollapsed] = useState(false);
 
-  const load = useCallback(async () => {
+  const loadProject = useCallback(async () => {
     try {
-      const p = await getProject(project_id);
+      const [p, assets] = await Promise.all([
+        getProject(project_id),
+        listUserAssets(project_id),
+      ]);
       setProject(p);
+      setUserAssets(assets);
     } catch (e) {
-      console.error("getProject failed", e);
+      console.error("loadProject failed", e);
       navigate("/dashboard", { replace: true });
     } finally {
       setLoading(false);
     }
   }, [project_id, navigate]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadProject(); }, [loadProject]);
 
   const handlePrompt = async (prompt) => {
     if (generating) return;
     setGenerating(true);
     setError(null);
 
-    // Optimistic chat update so the user sees their message immediately.
     setProject((prev) =>
       prev
         ? {
@@ -57,26 +64,26 @@ export default function ForgeWorkspace() {
     );
 
     try {
-      // Pass the current scene spec so the backend treats subsequent prompts
-      // as refinements (Claude edits the existing scene instead of rebuilding).
       const res = await generateScene(project_id, prompt, project?.spec);
-      setProject((prev) =>
-        prev
-          ? {
-              ...prev,
-              spec: res.spec,
-              chat_history: res.chat_history,
-              name: prev.chat_history?.length ? prev.name : (res.spec?.project_name || prev.name),
-            }
-          : prev,
-      );
+      setProject((prev) => {
+        if (!prev) return prev;
+        // ask_user response: don't touch the spec; just sync chat history.
+        if (res.ask_user) {
+          return { ...prev, chat_history: res.chat_history };
+        }
+        return {
+          ...prev,
+          spec: res.spec || prev.spec,
+          chat_history: res.chat_history,
+          name: prev.chat_history?.length ? prev.name : (res.spec?.project_name || prev.name),
+        };
+      });
     } catch (e) {
       const detail =
         e?.response?.data?.detail ||
         e?.message ||
         "AI generation failed. Please try again.";
       setError(typeof detail === "string" ? detail : "AI generation failed.");
-      // Restore optimistic update by re-fetching real history.
       try { const fresh = await getProject(project_id); setProject(fresh); } catch { /* ignore */ }
     } finally {
       setGenerating(false);
@@ -125,7 +132,6 @@ export default function ForgeWorkspace() {
       />
 
       <div className="flex-1 flex overflow-hidden">
-        {/* Left sidebar: Asset Library + Scene Hierarchy */}
         <aside
           data-testid="left-sidebar"
           className="w-64 border-r border-[#27272A] flex flex-col bg-[#141414] shrink-0"
@@ -138,16 +144,27 @@ export default function ForgeWorkspace() {
           </div>
         </aside>
 
-        {/* Center: 3D Viewport */}
         <section
           data-testid="center-viewport"
-          className="flex-1 bg-black relative overflow-hidden"
+          className="flex-1 flex flex-col bg-black relative overflow-hidden"
         >
-          <Viewport spec={project?.spec} />
-          <ViewportOverlay spec={project?.spec} lastError={error} />
+          <div className="flex-1 relative overflow-hidden">
+            <Viewport
+              spec={project?.spec}
+              project_id={project_id}
+              userAssets={userAssets}
+            />
+            <ViewportOverlay spec={project?.spec} lastError={error} />
+          </div>
+          <AssetManager
+            project_id={project_id}
+            assets={userAssets}
+            onAssetsChange={setUserAssets}
+            collapsed={assetMgrCollapsed}
+            onToggleCollapsed={() => setAssetMgrCollapsed((c) => !c)}
+          />
         </section>
 
-        {/* Right sidebar: AI Chat */}
         <aside
           data-testid="right-sidebar"
           className="w-96 border-l border-[#27272A] flex flex-col bg-[#141414] shrink-0"
@@ -156,6 +173,7 @@ export default function ForgeWorkspace() {
             history={project?.chat_history || []}
             onSubmit={handlePrompt}
             isLoading={generating}
+            userAssetCount={userAssets.length}
           />
         </aside>
       </div>

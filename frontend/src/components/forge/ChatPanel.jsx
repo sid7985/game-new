@@ -27,10 +27,15 @@ function Bubble({ msg }) {
   );
 }
 
-export default function ChatPanel({ history, onSubmit, isLoading }) {
+export default function ChatPanel({ history, onSubmit, isLoading, userAssetCount = 0 }) {
   const [text, setText] = useState("");
   const scrollerRef = useRef(null);
   const isRefining = (history?.length || 0) > 0;
+  const lastMessage = (history || [])[history?.length - 1];
+  const isAwaitingAnswer =
+    !!lastMessage &&
+    lastMessage.role === "assistant" &&
+    /\?$/.test(String(lastMessage.content || "").trim());
 
   useEffect(() => {
     if (scrollerRef.current) {
@@ -52,8 +57,16 @@ export default function ChatPanel({ history, onSubmit, isLoading }) {
         <div className="text-[11px] uppercase tracking-wider text-[#71717A] font-mono">
           AI Composer
         </div>
-        <div className="text-xs text-[#A1A1AA] mt-1 flex items-center gap-1.5">
-          {isRefining ? (
+        <div className="text-xs text-[#A1A1AA] mt-1 flex items-center gap-1.5 flex-wrap">
+          {isAwaitingAnswer ? (
+            <span
+              data-testid="chat-awaiting-answer-indicator"
+              className="inline-flex items-center gap-1.5 text-[#FFB300]"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#FFB300] animate-pulse" />
+              Awaiting your reply
+            </span>
+          ) : isRefining ? (
             <span
               data-testid="chat-refinement-indicator"
               className="inline-flex items-center gap-1.5 text-[#00E5FF]"
@@ -62,7 +75,18 @@ export default function ChatPanel({ history, onSubmit, isLoading }) {
               Refining current scene
             </span>
           ) : (
-            <span>Claude Sonnet · GameSceneSpec v1.0</span>
+            <span>Claude Sonnet · GameSceneSpec v1.1</span>
+          )}
+          {userAssetCount > 0 && (
+            <span className="text-[#52525B]">·</span>
+          )}
+          {userAssetCount > 0 && (
+            <span
+              data-testid="chat-uploaded-count"
+              className="text-[#A1A1AA] font-mono"
+            >
+              {userAssetCount} upload{userAssetCount === 1 ? "" : "s"}
+            </span>
           )}
         </div>
       </div>
@@ -129,9 +153,11 @@ export default function ChatPanel({ history, onSubmit, isLoading }) {
           }}
           rows={2}
           placeholder={
-            isRefining
-              ? "Refine the scene… e.g. 'make the enemy taller'"
-              : "Describe the 3D scene you want to build…"
+            isAwaitingAnswer
+              ? "Answer the question above…"
+              : isRefining
+                ? "Refine the scene… e.g. 'make the enemy taller'"
+                : "Describe the 3D scene you want to build…"
           }
           disabled={isLoading}
           className="flex-1 bg-transparent text-sm text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none resize-none leading-snug disabled:opacity-50"

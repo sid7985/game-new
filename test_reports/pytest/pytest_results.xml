@@ -1,1 +1,165 @@
-<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="27" time="49.695" timestamp="2026-06-26T03:07:23.828038+00:00" hostname="agent-env-4a752493-250f-460b-a988-234ebb8d7ce8"><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[robot.glb]" time="0.207" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_create_project_returns_default_spec" time="0.213" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[coin.glb]" time="0.133" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_list_projects_only_returns_user_projects" time="0.055" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_get_project_by_id" time="0.107" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[tree.glb]" time="0.136" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_get_unknown_project_404" time="0.052" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_get_other_users_project_404" time="0.169" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[barrel.glb]" time="0.137" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_delete_project" time="0.147" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[crate.glb]" time="0.111" /><testcase classname="tests.backend_test.TestAuth" name="test_me_without_token_returns_401" time="0.096" /><testcase classname="tests.backend_test.TestAuth" name="test_me_with_bearer_returns_profile" time="0.053" /><testcase classname="tests.backend_test.TestAuth" name="test_me_with_cookie_returns_profile" time="0.175" /><testcase classname="tests.backend_test.TestAuth" name="test_logout_invalidates_session" time="0.489" /><testcase classname="tests.test_iteration2.TestGLBPipeline" name="test_export_includes_real_glb_bytes_for_referenced_assets" time="0.249" /><testcase classname="tests.test_iteration2.TestGLBPipeline" name="test_export_excludes_unreferenced_glbs" time="0.145" /><testcase classname="tests.test_iteration2.TestGLBPipeline" name="test_export_tscn_contains_ext_resource_for_glbs" time="0.289" /><testcase classname="tests.backend_test.TestGenerateScene" name="test_generate_scene_real_llm" time="15.771" /><testcase classname="tests.test_iteration2.TestRefinement" name="test_turn1_is_fresh" time="16.080" /><testcase classname="tests.test_iteration2.TestRefinement" name="test_turn2_preserves_non_targeted_nodes" time="13.544" /><testcase classname="tests.backend_test.TestGenerateScene" name="test_generate_scene_trivial_prompt_no_500" time="9.197" /><testcase classname="tests.backend_test.TestExport" name="test_export_default_project_zip" time="0.093" /><testcase classname="tests.backend_test.TestExport" name="test_export_includes_script_files_when_spec_has_scripts" time="0.141" /><testcase classname="tests.backend_test" name="test_api_root" time="0.407" /><testcase classname="tests.test_iteration2.TestRefinement" name="test_turn3_explicit_current_spec_adds_robot" time="18.595" /><testcase classname="tests.test_iteration2.TestRefinement" name="test_export_after_refinement_matches_latest_spec" time="0.120" /></testsuite></testsuites>
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="5" skipped="0" tests="46" time="99.882" timestamp="2026-06-26T03:33:01.495146+00:00" hostname="agent-env-4a752493-250f-460b-a988-234ebb8d7ce8"><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_create_project_returns_default_spec" time="0.254" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_upload_png_returns_image_kind" time="0.302" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_list_projects_only_returns_user_projects" time="0.058" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_upload_wav_returns_audio_kind" time="0.104" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_get_project_by_id" time="0.149" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_upload_glb_returns_model_kind" time="0.179" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_get_unknown_project_404" time="0.055" /><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_get_other_users_project_404" time="0.184" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_upload_exe_rejected" time="0.104" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_upload_path_traversal_rejected" time="0.110"><failure message="AssertionError: ('..//evil.png', '{&quot;filename&quot;:&quot;evil.png&quot;,&quot;kind&quot;:&quot;image&quot;,&quot;size&quot;:71,&quot;uploaded_at&quot;:&quot;2026-06-26T03:33:02.612079+00:00&quot;,&quot;url&quot;:&quot;/api/projects/proj_c1d1be985d54/assets/evil.png&quot;}')&#10;assert 200 == 400&#10; +  where 200 = &lt;Response [200]&gt;.status_code">self = &lt;tests.test_iteration3.TestUserAssets object at 0xfd60befff610&gt;
+authed = &lt;requests.sessions.Session object at 0xfd60bf650dd0&gt;
+
+    def test_upload_path_traversal_rejected(self, authed):
+        pid, _ = _create(authed, "TEST_upload_traversal")
+        for bad in ("..//evil.png", "../etc.png"):
+            files = {"file": (bad, _png_bytes(), "image/png")}
+            r = authed.post(f"{BASE_URL}/api/projects/{pid}/assets",
+                            files=files, timeout=15)
+&gt;           assert r.status_code == 400, (bad, r.text)
+E           AssertionError: ('..//evil.png', '{"filename":"evil.png","kind":"image","size":71,"uploaded_at":"2026-06-26T03:33:02.612079+00:00","url":"/api/projects/proj_c1d1be985d54/assets/evil.png"}')
+E           assert 200 == 400
+E            +  where 200 = &lt;Response [200]&gt;.status_code
+
+backend/tests/test_iteration3.py:146: AssertionError</failure></testcase><testcase classname="tests.backend_test.TestProjectsCRUD" name="test_delete_project" time="0.260" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_upload_oversize_rejected" time="0.498" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[robot.glb]" time="0.112" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[coin.glb]" time="0.098" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[tree.glb]" time="0.223" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_list_serve_unauth_and_wrong_user" time="0.551" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[barrel.glb]" time="0.224" /><testcase classname="tests.test_iteration2.TestFrontendAssetReachability" name="test_glb_served_from_frontend[crate.glb]" time="0.096" /><testcase classname="tests.test_iteration3.TestUserAssets" name="test_delete_removes_file_and_from_doc" time="0.626" /><testcase classname="tests.backend_test.TestAuth" name="test_me_without_token_returns_401" time="0.102" /><testcase classname="tests.backend_test.TestAuth" name="test_me_with_bearer_returns_profile" time="0.106" /><testcase classname="tests.backend_test.TestAuth" name="test_me_with_cookie_returns_profile" time="0.102" /><testcase classname="tests.backend_test.TestAuth" name="test_logout_invalidates_session" time="0.423" /><testcase classname="tests.test_iteration3.TestExport" name="test_export_includes_builtin_audio" time="0.253" /><testcase classname="tests.test_iteration3.TestExport" name="test_export_2d_uses_transform2d_only" time="0.108" /><testcase classname="tests.test_iteration3.TestExport" name="test_export_3d_uses_transform3d" time="0.149" /><testcase classname="tests.test_iteration3.TestExport" name="test_export_includes_referenced_user_asset_only" time="1.037"><failure message="AssertionError: [gd_scene load_steps=5 format=3]&#10;  &#10;  [sub_resource type=&quot;PlaneMesh&quot; id=&quot;Mesh_4e4dcb&quot;]&#10;  size = Vector2(10, 10)&#10;  &#10;  [sub_resource type=&quot;CapsuleMesh&quot; id=&quot;Mesh_476448&quot;]&#10;  &#10;  [sub_resource type=&quot;StandardMaterial3D&quot; id=&quot;Material_83df22&quot;]&#10;  albedo_color = Color(0.8, 0.8, 0.8, 1.0)&#10;  metallic = 0.0&#10;  roughness = 0.7&#10;  &#10;  [sub_resource type=&quot;Environment&quot; id=&quot;Env_57667a&quot;]&#10;  background_mode = 1&#10;  background_color = Color(0.102, 0.102, 0.1804, 1.0)&#10;  ambient_light_source = 2&#10;  ambient_light_color = Color(0.1255, 0.1255, 0.1882, 1.0)&#10;  ambient_light_energy = 0.4&#10;  &#10;  [node name=&quot;Main&quot; type=&quot;Node3D&quot;]&#10;  &#10;  [node name=&quot;WorldEnvironment&quot; type=&quot;WorldEnvironment&quot; parent=&quot;.&quot;]&#10;  environment = SubResource(&quot;Env_57667a&quot;)&#10;  &#10;  [node name=&quot;Camera3D&quot; type=&quot;Camera3D&quot; parent=&quot;.&quot;]&#10;  transform = Transform3D(1.0, 0.0, -0.0, -0.0, 0.894427, 0.447214, 0.0, -0.447214, 0.894427, 0.0, 4.0, 8.0)&#10;  current = true&#10;  &#10;  [node name=&quot;Ground&quot; type=&quot;StaticBody3D&quot; parent=&quot;.&quot;]&#10;  transform = Transform3D(1.0, 0.0, -0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)&#10;  &#10;  [node name=&quot;Mesh&quot; type=&quot;MeshInstance3D&quot; parent=&quot;Ground&quot;]&#10;  mesh = SubResource(&quot;Mesh_4e4dcb&quot;)&#10;  material_override = SubResource(&quot;Material_83df22&quot;)&#10;  &#10;  [node name=&quot;Player&quot; type=&quot;CharacterBody3D&quot; parent=&quot;.&quot;]&#10;  transform = Transform3D(1.0, 0.0, -0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)&#10;  &#10;  [node name=&quot;Mesh&quot; type=&quot;MeshInstance3D&quot; parent=&quot;Player&quot;]&#10;  mesh = SubResource(&quot;Mesh_476448&quot;)&#10;  material_override = SubResource(&quot;Material_83df22&quot;)&#10;  &#10;  &#10;assert 'path=&quot;res://assets/user/hero.png&quot;' in '[gd_scene load_steps=5 format=3]\n\n[sub_resource type=&quot;PlaneMesh&quot; id=&quot;Mesh_4e4dcb&quot;]\nsize = Vector2(10, 10)\n\n[sub_...nstance3D&quot; parent=&quot;Player&quot;]\nmesh = SubResource(&quot;Mesh_476448&quot;)\nmaterial_override = SubResource(&quot;Material_83df22&quot;)\n\n'">self = &lt;tests.test_iteration3.TestExport object at 0xfd60bf010190&gt;
+authed = &lt;requests.sessions.Session object at 0xfd60befc5c10&gt;
+
+    def test_export_includes_referenced_user_asset_only(self, authed):
+        pid, _ = _create(authed, "TEST_export_user")
+        # Upload 3 user assets
+        for name, body, mt in [
+            ("hero.png", _png_bytes(), "image/png"),
+            ("ignored1.wav", _wav_bytes(), "audio/wav"),
+            ("ignored2.glb", b"glTF" + b"\x00" * 32, "model/gltf-binary"),
+        ]:
+            r = authed.post(f"{BASE_URL}/api/projects/{pid}/assets",
+                            files={"file": (name, body, mt)}, timeout=15)
+            assert r.status_code == 200, (name, r.text)
+    
+        # Only reference hero.png in spec via texture
+        spec = {
+            "schema_version": "1.1",
+            "dimension": "3D",
+            "project_name": "UserAssetProj",
+            "scene_name": "Main",
+            "description": "",
+            "nodes": [
+                {"id": "ground", "name": "Ground", "kind": "StaticBody3D", "asset": "plane"},
+                {"id": "player", "name": "Player", "kind": "CharacterBody3D",
+                 "asset": "capsule", "texture": "hero.png"},
+            ],
+        }
+        _put_spec(authed, pid, spec)
+        r = authed.post(f"{BASE_URL}/api/export/{pid}", timeout=30)
+        assert r.status_code == 200, r.text
+        zf = zipfile.ZipFile(io.BytesIO(r.content))
+        names = zf.namelist()
+        assert "assets/user/hero.png" in names, names
+        # Same bytes
+        assert zf.read("assets/user/hero.png") == _png_bytes()
+        # Ignored ones must NOT be in zip
+        assert "assets/user/ignored1.wav" not in names, names
+        assert "assets/user/ignored2.glb" not in names, names
+        assert "assets/audio/ignored1.wav" not in names, names
+        # tscn references the texture
+        tscn = zf.read(next(n for n in names if n.endswith(".tscn"))).decode("utf-8")
+&gt;       assert 'path="res://assets/user/hero.png"' in tscn, tscn[:1500]
+E       AssertionError: [gd_scene load_steps=5 format=3]
+E         
+E         [sub_resource type="PlaneMesh" id="Mesh_4e4dcb"]
+E         size = Vector2(10, 10)
+E         
+E         [sub_resource type="CapsuleMesh" id="Mesh_476448"]
+E         
+E         [sub_resource type="StandardMaterial3D" id="Material_83df22"]
+E         albedo_color = Color(0.8, 0.8, 0.8, 1.0)
+E         metallic = 0.0
+E         roughness = 0.7
+E         
+E         [sub_resource type="Environment" id="Env_57667a"]
+E         background_mode = 1
+E         background_color = Color(0.102, 0.102, 0.1804, 1.0)
+E         ambient_light_source = 2
+E         ambient_light_color = Color(0.1255, 0.1255, 0.1882, 1.0)
+E         ambient_light_energy = 0.4
+E         
+E         [node name="Main" type="Node3D"]
+E         
+E         [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+E         environment = SubResource("Env_57667a")
+E         
+E         [node name="Camera3D" type="Camera3D" parent="."]
+E         transform = Transform3D(1.0, 0.0, -0.0, -0.0, 0.894427, 0.447214, 0.0, -0.447214, 0.894427, 0.0, 4.0, 8.0)
+E         current = true
+E         
+E         [node name="Ground" type="StaticBody3D" parent="."]
+E         transform = Transform3D(1.0, 0.0, -0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+E         
+E         [node name="Mesh" type="MeshInstance3D" parent="Ground"]
+E         mesh = SubResource("Mesh_4e4dcb")
+E         material_override = SubResource("Material_83df22")
+E         
+E         [node name="Player" type="CharacterBody3D" parent="."]
+E         transform = Transform3D(1.0, 0.0, -0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+E         
+E         [node name="Mesh" type="MeshInstance3D" parent="Player"]
+E         mesh = SubResource("Mesh_476448")
+E         material_override = SubResource("Material_83df22")
+E         
+E         
+E       assert 'path="res://assets/user/hero.png"' in '[gd_scene load_steps=5 format=3]\n\n[sub_resource type="PlaneMesh" id="Mesh_4e4dcb"]\nsize = Vector2(10, 10)\n\n[sub_...nstance3D" parent="Player"]\nmesh = SubResource("Mesh_476448")\nmaterial_override = SubResource("Material_83df22")\n\n'
+
+backend/tests/test_iteration3.py:439: AssertionError</failure></testcase><testcase classname="tests.test_iteration2.TestGLBPipeline" name="test_export_includes_real_glb_bytes_for_referenced_assets" time="0.197" /><testcase classname="tests.test_iteration2.TestGLBPipeline" name="test_export_excludes_unreferenced_glbs" time="0.189" /><testcase classname="tests.test_iteration2.TestGLBPipeline" name="test_export_tscn_contains_ext_resource_for_glbs" time="0.281" /><testcase classname="tests.test_iteration3.TestLLMScenes" name="test_ask_user_path" time="2.626" /><testcase classname="tests.test_iteration3.TestLLMScenes" name="test_2d_scene_with_audio" time="25.106" /><testcase classname="tests.test_iteration2.TestRefinement" name="test_turn1_is_fresh" time="19.348" /><testcase classname="tests.test_iteration2.TestRefinement" name="test_turn2_preserves_non_targeted_nodes" time="15.109"><failure message="AssertionError: Enemy color '#cccccc' not orange-ish&#10;assert None&#10; +  where None = &lt;function match at 0xfb6bbbdb4860&gt;('^#[ef][0-9a-f]{5}$', '#cccccc')&#10; +    where &lt;function match at 0xfb6bbbdb4860&gt; = re.match">self = &lt;tests.test_iteration2.TestRefinement object at 0xfb6bb9240710&gt;
+authed = &lt;requests.sessions.Session object at 0xfb6bb924ded0&gt;
+turn1 = ('proj_8ea90989b601', {'schema_version': '1.1', 'dimension': '3D', 'project_name': 'CapsuleVsCube', 'scene_name': 'MainScene', ...})
+
+    def test_turn2_preserves_non_targeted_nodes(self, authed, turn1):
+        pid, spec1 = turn1
+        # Do NOT pass current_spec - server should fall back to stored spec
+        r = authed.post(
+            f"{BASE_URL}/api/generate-scene",
+            json={
+                "project_id": pid,
+                "prompt": "make the enemy taller and bright orange",
+            },
+            timeout=180,
+        )
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["is_refinement"] is True
+        assert data["assistant_message"].startswith("Updated"), data["assistant_message"]
+    
+        spec2 = data["spec"]
+    
+        # Player and ground should still exist
+        names2_lower = [n.lower() for n in _node_names(spec2)]
+        assert any("player" in n or "capsule" in n for n in names2_lower), names2_lower
+        assert any("ground" in n or "floor" in n or "plane" in n for n in names2_lower), \
+            names2_lower
+    
+        # Enemy should be orange-ish and taller
+        enemy = _find_node(spec2, "enemy") or _find_node(spec2, "cube")
+        assert enemy is not None, f"No enemy/cube node in {names2_lower}"
+    
+        mat = enemy.get("material") or {}
+        color = (mat.get("color") or "").lower()
+&gt;       assert re.match(r"^#[ef][0-9a-f]{5}$", color), (
+            f"Enemy color {color!r} not orange-ish")
+E       AssertionError: Enemy color '#cccccc' not orange-ish
+E       assert None
+E        +  where None = &lt;function match at 0xfb6bbbdb4860&gt;('^#[ef][0-9a-f]{5}$', '#cccccc')
+E        +    where &lt;function match at 0xfb6bbbdb4860&gt; = re.match
+
+backend/tests/test_iteration2.py:267: AssertionError</failure></testcase><testcase classname="tests.test_iteration3.TestLLMScenes" name="test_3d_scene_with_audio_and_particles" time="33.709" /><testcase classname="tests.test_iteration2.TestRefinement" name="test_turn3_explicit_current_spec_adds_robot" time="0.000"><failure message="AssertionError: turn2 must run before turn3&#10;assert None is not None">self = &lt;tests.test_iteration2.TestRefinement object at 0xfb6bb9240d10&gt;
+authed = &lt;requests.sessions.Session object at 0xfb6bb924ded0&gt;
+turn1 = ('proj_8ea90989b601', {'schema_version': '1.1', 'dimension': '3D', 'project_name': 'CapsuleVsCube', 'scene_name': 'MainScene', ...})
+
+    def test_turn3_explicit_current_spec_adds_robot(self, authed, turn1):
+        pid, _ = turn1
+        spec2 = getattr(TestRefinement, "_spec_after_turn2", None)
+&gt;       assert spec2 is not None, "turn2 must run before turn3"
+E       AssertionError: turn2 must run before turn3
+E       assert None is not None
+
+backend/tests/test_iteration2.py:282: AssertionError</failure></testcase><testcase classname="tests.test_iteration2.TestRefinement" name="test_export_after_refinement_matches_latest_spec" time="0.050"><failure message="assert None is not None">self = &lt;tests.test_iteration2.TestRefinement object at 0xfb6bb9241350&gt;
+authed = &lt;requests.sessions.Session object at 0xfb6bb924ded0&gt;
+turn1 = ('proj_8ea90989b601', {'schema_version': '1.1', 'dimension': '3D', 'project_name': 'CapsuleVsCube', 'scene_name': 'MainScene', ...})
+
+    def test_export_after_refinement_matches_latest_spec(self, authed, turn1):
+        pid, _ = turn1
+        spec3 = getattr(TestRefinement, "_spec_after_turn3", None)
+&gt;       assert spec3 is not None
+E       assert None is not None
+
+backend/tests/test_iteration2.py:326: AssertionError</failure></testcase><testcase classname="tests.backend_test.TestExport" name="test_export_default_project_zip" time="0.224" /><testcase classname="tests.backend_test.TestExport" name="test_export_includes_script_files_when_spec_has_scripts" time="0.320" /><testcase classname="tests.test_iteration3.TestProjectDimension" name="test_default_3d" time="0.122" /><testcase classname="tests.test_iteration3.TestProjectDimension" name="test_explicit_2d" time="0.045" /><testcase classname="tests.test_iteration3.TestSchemaParser" name="test_ask_user_parse" time="0.053" /><testcase classname="tests.test_iteration3.TestSchemaParser" name="test_malformed_payload_raises" time="0.115" /><testcase classname="tests.backend_test" name="test_api_root" time="0.107" /><testcase classname="tests.backend_test.TestGenerateScene" name="test_generate_scene_real_llm" time="29.977" /><testcase classname="tests.backend_test.TestGenerateScene" name="test_generate_scene_trivial_prompt_no_500" time="2.546" /></testsuite></testsuites>

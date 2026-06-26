@@ -62,7 +62,7 @@ class TestGLBPipeline:
     def test_export_includes_real_glb_bytes_for_referenced_assets(self, authed):
         pid = _create_project(authed, "TEST_glb_refs")
         spec = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "project_name": "GLBProj",
             "scene_name": "Main",
             "description": "two GLBs referenced",
@@ -101,7 +101,7 @@ class TestGLBPipeline:
         pid = _create_project(authed, "TEST_glb_only_referenced")
         # Only references robot.glb. Should NOT include coin/tree/barrel/crate.
         spec = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "project_name": "OnlyRobot",
             "scene_name": "Main",
             "description": "only robot referenced",
@@ -122,7 +122,7 @@ class TestGLBPipeline:
     def test_export_tscn_contains_ext_resource_for_glbs(self, authed):
         pid = _create_project(authed, "TEST_glb_tscn_extres")
         spec = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "project_name": "ExtResProj",
             "scene_name": "Main",
             "description": "two GLBs",
@@ -302,7 +302,7 @@ class TestRefinement:
         col = (mat.get("color") or "").lower()
         # Loose check: still orange-ish
         if re.match(r"^#[0-9a-f]{6}$", col):
-            r_, g_, b_ = int(col[1:3], 16), int(col[3:5], 16), int(col[5:7], 16)
+            r_, _g_, b_ = int(col[1:3], 16), int(col[3:5], 16), int(col[5:7], 16)
             assert r_ >= 0xB0 and b_ <= 0x80, f"Enemy color drift: {col}"
         sy = (enemy3.get("scale") or {}).get("y", 1.0)
         assert sy > 1.0, f"Enemy scale.y dropped: {sy}"

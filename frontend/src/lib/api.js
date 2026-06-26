@@ -76,3 +76,27 @@ export async function exportProject(project_id, filename) {
   link.remove();
   window.URL.revokeObjectURL(url);
 }
+
+// --- User-asset uploads --------------------------------------------------
+
+export async function listUserAssets(project_id) {
+  const { data } = await api.get(`/projects/${project_id}/assets`);
+  return data;
+}
+
+export async function uploadUserAsset(project_id, file) {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await api.post(`/projects/${project_id}/assets`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data;
+}
+
+export async function deleteUserAsset(project_id, filename) {
+  await api.delete(`/projects/${project_id}/assets/${encodeURIComponent(filename)}`);
+}
+
+export function userAssetUrl(project_id, filename) {
+  return `${API}/projects/${project_id}/assets/${encodeURIComponent(filename)}`;
+}

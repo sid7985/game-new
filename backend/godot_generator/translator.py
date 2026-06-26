@@ -1,15 +1,21 @@
 """
 Deterministic JSON -> Godot 4 (.tscn / .gd / project.godot) translator.
 
-This module never lets the LLM write Godot syntax. It accepts a validated
-GameSceneSpec and emits well-formed Godot 4 text files.
+v1.1 supports:
+  * dimension == "3D" -- emits 3D nodes (Node3D root, Camera3D)
+  * dimension == "2D" -- emits 2D nodes (Node2D root, Camera2D)
+  * AudioStreamPlayer / AudioStreamPlayer2D / AudioStreamPlayer3D
+  * GPUParticles2D / GPUParticles3D
+  * Sprite2D backed by a texture (built-in or user-uploaded)
+  * User-uploaded assets resolved via an injected asset registry
 """
 
 from __future__ import annotations
 import hashlib
 import math
 import re
-from typing import List, Tuple, Dict
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
 
 from .schema import (
     GameSceneSpec,
@@ -18,14 +24,83 @@ from .schema import (
     Material,
     PRIMITIVE_TYPES,
     GLB_ASSETS,
+    BUILTIN_AUDIO,
 )
+
+
+# ---------------------------------------------------------------------------
+# Asset registry: tells the translator where to find a referenced file.
+# Built-in files live in /app/backend/godot_assets/...; user-uploaded files
+# in /app/backend/user_assets/<project_id>/...
+# ---------------------------------------------------------------------------
+
+class AssetRegistry:
+    """
+    Maps a referenced filename to:
+      - source_path: real file on disk (used by the zip packer)
+      - godot_path:  res:// path baked into the .tscn
+
+    The translator never opens files itself; it just emits paths.
+    The zip packer (project.py) consults the registry to decide what bytes
+    to put inside the export.
+    """
+
+    def __init__(
+        self,
+        builtin_glb_dir: Path,
+        builtin_audio_dir: Path,
+        user_dir: Optional[Path],
+        user_filenames: Optional[Set[str]] = None,
+    ) -> None:
+        self.builtin_glb_dir = builtin_glb_dir
+        self.builtin_audio_dir = builtin_audio_dir
+        self.user_dir = user_dir
+        self.user_filenames = set(user_filenames or [])
+
+    # -- resolution ----------------------------------------------------------
+
+    def resolve(self, filename: str) -> Tuple[Optional[Path], Optional[str]]:
+        """
+        Return (source_path_on_disk, godot_res_path) for a referenced file.
+        Either field may be None if the file is unknown.
+
+        Path layout in the exported .zip:
+            assets/<glb_filename>           for GLBs
+            assets/audio/<audio_filename>   for built-in audio
+            assets/user/<filename>          for user-uploaded files
+        """
+        # Built-in GLB
+        if filename in GLB_ASSETS:
+            return (
+                self.builtin_glb_dir / filename,
+                f"res://assets/{filename}",
+            )
+        # Built-in audio
+        if filename in BUILTIN_AUDIO:
+            return (
+                self.builtin_audio_dir / filename,
+                f"res://assets/audio/{filename}",
+            )
+        # User upload
+        if filename in self.user_filenames and self.user_dir is not None:
+            return (
+                self.user_dir / filename,
+                f"res://assets/user/{filename}",
+            )
+        return (None, None)
+
+    def is_known(self, filename: Optional[str]) -> bool:
+        if not filename:
+            return False
+        path, _ = self.resolve(filename)
+        return path is not None
+
 
 # ---------------------------------------------------------------------------
 # Low-level helpers
 # ---------------------------------------------------------------------------
 
 def _stable_id(prefix: str, key: str) -> str:
-    """Stable, deterministic sub_resource id."""
     h = hashlib.md5(key.encode("utf-8")).hexdigest()[:6]
     return f"{prefix}_{h}"
 
@@ -43,20 +118,13 @@ def _color_literal(hex_color: str) -> str:
     return f"Color({r}, {g}, {b}, {a})"
 
 
-def _vec3_literal(v: Vec3) -> str:
-    return f"Vector3({v.x}, {v.y}, {v.z})"
-
-
 def _rotation_matrix(euler_deg: Vec3) -> Tuple[float, ...]:
-    """Convert euler degrees (XYZ order) into a 3x3 rotation matrix flattened."""
     rx, ry, rz = (math.radians(euler_deg.x),
                   math.radians(euler_deg.y),
                   math.radians(euler_deg.z))
     cx, sx = math.cos(rx), math.sin(rx)
     cy, sy = math.cos(ry), math.sin(ry)
     cz, sz = math.cos(rz), math.sin(rz)
-
-    # Rz * Ry * Rx
     m00 = cy * cz
     m01 = sx * sy * cz - cx * sz
     m02 = cx * sy * cz + sx * sz
@@ -69,10 +137,8 @@ def _rotation_matrix(euler_deg: Vec3) -> Tuple[float, ...]:
     return (m00, m01, m02, m10, m11, m12, m20, m21, m22)
 
 
-def _transform_literal(position: Vec3, rotation: Vec3, scale: Vec3) -> str:
-    """Build a Godot 4 Transform3D literal."""
+def _transform3d_literal(position: Vec3, rotation: Vec3, scale: Vec3) -> str:
     m = _rotation_matrix(rotation)
-    # Apply scale to basis columns
     bxx, bxy, bxz = m[0] * scale.x, m[1] * scale.y, m[2] * scale.z
     byx, byy, byz = m[3] * scale.x, m[4] * scale.y, m[5] * scale.z
     bzx, bzy, bzz = m[6] * scale.x, m[7] * scale.y, m[8] * scale.z
@@ -84,26 +150,30 @@ def _transform_literal(position: Vec3, rotation: Vec3, scale: Vec3) -> str:
     return f"Transform3D({parts_str})"
 
 
+def _transform2d_literal(position: Vec3, rotation: Vec3, scale: Vec3) -> str:
+    """Godot Transform2D(xx, xy, yx, yy, ox, oy). 2D rotation = rotation.z (deg)."""
+    angle = math.radians(rotation.z)
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    sx, sy = scale.x or 1.0, scale.y or 1.0
+    parts = [cos_a * sx, sin_a * sx,
+             -sin_a * sy, cos_a * sy,
+             position.x, position.y]
+    parts_str = ", ".join(f"{round(p, 6)}" for p in parts)
+    return f"Transform2D({parts_str})"
+
+
 def _look_at_transform(eye: Vec3, target: Vec3) -> str:
-    """
-    Build a Transform3D that positions a camera at `eye` looking at `target`.
-    Up is world Y.
-    """
     fx = target.x - eye.x
     fy = target.y - eye.y
     fz = target.z - eye.z
     flen = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
-    # Godot cameras look down -Z, so forward axis is from eye -> target,
-    # but the z column of the basis must point away from the target.
     zx, zy, zz = -fx / flen, -fy / flen, -fz / flen
-    # right = up x z
     ux, uy, uz = 0.0, 1.0, 0.0
     rx = uy * zz - uz * zy
     ry = uz * zx - ux * zz
     rz = ux * zy - uy * zx
     rlen = math.sqrt(rx * rx + ry * ry + rz * rz) or 1.0
     rx, ry, rz = rx / rlen, ry / rlen, rz / rlen
-    # up' = z x right
     upx = zy * rz - zz * ry
     upy = zz * rx - zx * rz
     upz = zx * ry - zy * rx
@@ -116,7 +186,7 @@ def _look_at_transform(eye: Vec3, target: Vec3) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Mesh / shape resource generation
+# Mesh resource table
 # ---------------------------------------------------------------------------
 
 PRIMITIVE_TO_MESH = {
@@ -127,17 +197,29 @@ PRIMITIVE_TO_MESH = {
     "cylinder": ("CylinderMesh", {}),
 }
 
+# Which kinds emit which Godot type. Lights/audio/particles handled separately.
+_2D_KINDS = {
+    "Node2D", "Sprite2D",
+    "CharacterBody2D", "StaticBody2D", "RigidBody2D", "Area2D",
+    "Camera2D", "AudioStreamPlayer2D", "GPUParticles2D",
+}
+_3D_BODY_KINDS = {
+    "CharacterBody3D", "StaticBody3D", "RigidBody3D", "Area3D",
+}
+_2D_BODY_KINDS = {"CharacterBody2D", "StaticBody2D", "RigidBody2D", "Area2D"}
+
+
+def _is_2d_kind(kind: str) -> bool:
+    return kind in _2D_KINDS
+
+
+# ---------------------------------------------------------------------------
+# GDScript sanitizer
+# ---------------------------------------------------------------------------
 
 def _sanitize_gd_script(src: str) -> str:
-    """
-    Make a best-effort safety pass on LLM-emitted GDScript:
-    strip code fences, normalize line endings.
-    The script is still text the user will see — we don't try to be a
-    GDScript compiler, but we keep it from breaking the .tscn parser.
-    """
     if not src:
         return ""
-    # Strip markdown code fences if the LLM accidentally added them
     src = re.sub(r"^```[a-zA-Z0-9_+-]*\n", "", src.strip())
     src = re.sub(r"\n```$", "", src)
     src = src.replace("\r\n", "\n")
@@ -147,17 +229,19 @@ def _sanitize_gd_script(src: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Resource collector — first pass through the node tree.
+# Resource bookkeeping
 # ---------------------------------------------------------------------------
 
 class _ResourceTable:
-    """Tracks sub_resources, ext_resources, and produces a deterministic load order."""
-
     def __init__(self) -> None:
         self.sub_meshes: Dict[str, Tuple[str, dict]] = {}
         self.sub_materials: Dict[str, Material] = {}
-        self.ext_glbs: Dict[str, str] = {}        # asset_name -> ext_id
-        self.ext_scripts: Dict[str, str] = {}     # script_path -> ext_id
+        self.sub_particle_mats: Dict[str, dict] = {}
+        # ext_resource registry: ext_id -> (type, godot_path)
+        # We keep the *source filename* keyed in `_ext_by_file` so two refs
+        # to the same file share one ext_id.
+        self.ext_resources: List[Tuple[str, str, str]] = []  # (type, path, ext_id)
+        self._ext_by_file: Dict[str, str] = {}               # godot_path -> ext_id
         self._ext_counter = 0
 
     def add_primitive_mesh(self, primitive: str) -> str:
@@ -173,82 +257,82 @@ class _ResourceTable:
             self.sub_materials[sub_id] = mat
         return sub_id
 
-    def add_glb(self, asset: str) -> str:
-        if asset not in self.ext_glbs:
-            self._ext_counter += 1
-            self.ext_glbs[asset] = f"ext_{self._ext_counter}_{_stable_id('glb', asset)}"
-        return self.ext_glbs[asset]
+    def add_particle_material(self, color: str, lifetime: float) -> str:
+        key = f"pmat:{color}:{lifetime}"
+        sub_id = _stable_id("ParticleMat", key)
+        if sub_id not in self.sub_particle_mats:
+            self.sub_particle_mats[sub_id] = {
+                "color": color,
+                "lifetime": lifetime,
+            }
+        return sub_id
 
-    def add_script(self, path: str) -> str:
-        if path not in self.ext_scripts:
-            self._ext_counter += 1
-            self.ext_scripts[path] = f"ext_{self._ext_counter}_{_stable_id('gd', path)}"
-        return self.ext_scripts[path]
-
-    def total_load_steps(self) -> int:
-        return (len(self.sub_meshes)
-                + len(self.sub_materials)
-                + len(self.ext_glbs)
-                + len(self.ext_scripts)
-                + 1)  # +1 for the WorldEnvironment
-
-
-def _collect_resources(node: SceneNode, table: _ResourceTable,
-                       scripts_out: Dict[str, str]) -> None:
-    """Walk the tree, register meshes/materials/scripts/glb refs."""
-    # Mesh
-    if node.asset and node.asset in PRIMITIVE_TYPES:
-        table.add_primitive_mesh(node.asset)
-        table.add_material(node.material)
-    elif node.asset and node.asset in GLB_ASSETS:
-        table.add_glb(node.asset)
-
-    # Script
-    if node.script and node.script.strip():
-        script_filename = f"{node.id}.gd"
-        scripts_out[script_filename] = _sanitize_gd_script(node.script)
-        table.add_script(f"res://scripts/{script_filename}")
-
-    for child in node.children:
-        _collect_resources(child, table, scripts_out)
+    def add_ext(self, type_: str, godot_path: str) -> str:
+        if godot_path in self._ext_by_file:
+            return self._ext_by_file[godot_path]
+        self._ext_counter += 1
+        ext_id = f"ext_{self._ext_counter}_{_stable_id('e', godot_path)}"
+        self.ext_resources.append((type_, godot_path, ext_id))
+        self._ext_by_file[godot_path] = ext_id
+        return ext_id
 
 
 # ---------------------------------------------------------------------------
-# Scene text emission
+# Main entry: generate_tscn(spec, registry) -> (tscn_text, scripts_dict)
 # ---------------------------------------------------------------------------
 
-def _emit_node_block(node: SceneNode, parent_path: str,
-                     table: _ResourceTable, lines: List[str]) -> None:
-    """
-    Recursively emit `[node ...]` blocks for one SceneNode and its children.
+def generate_tscn(spec: GameSceneSpec, registry: AssetRegistry) -> Tuple[str, Dict[str, str]]:
+    if spec.dimension == "2D":
+        return _generate_tscn_2d(spec, registry)
+    return _generate_tscn_3d(spec, registry)
 
-    `parent_path` follows Godot's convention: "." = direct child of root,
-    "Player" = child of "Player", etc.
-    """
 
-    # ---- Decide actual Godot type ----
-    # If asset is a GLB, instantiate it as a Node3D parent and add a child
-    # mesh-instance via an external scene later. For simplicity we treat
-    # GLB-backed nodes as Node3D placeholders that load the GLB at runtime.
-    if node.asset in GLB_ASSETS:
-        node_type = node.kind if node.kind != "MeshInstance3D" else "Node3D"
-    elif node.asset in PRIMITIVE_TYPES:
-        node_type = node.kind
-    else:
-        node_type = node.kind
+# ===========================================================================
+# 3D path
+# ===========================================================================
 
-    transform = _transform_literal(node.position, node.rotation, node.scale)
+def _emit_3d_node(node: SceneNode, parent_path: str,
+                  table: _ResourceTable, registry: AssetRegistry,
+                  lines: List[str]) -> None:
+    node_type = node.kind
 
-    lines.append(f'[node name="{node.name}" type="{node_type}" parent="{parent_path}"]')
+    # If the LLM mistakenly used a 2D kind in a 3D scene, fall back to Node3D
+    if _is_2d_kind(node_type):
+        node_type = "Node3D"
+
+    # Decide the actual emitted Godot type for nodes with GLB assets
+    emitted_type = node_type
+    if node.asset in GLB_ASSETS and node_type == "MeshInstance3D":
+        emitted_type = "Node3D"
+
+    transform = _transform3d_literal(node.position, node.rotation, node.scale)
+    lines.append(f'[node name="{node.name}" type="{emitted_type}" parent="{parent_path}"]')
     lines.append(f"transform = {transform}")
 
     # Lights
-    if node_type in ("DirectionalLight3D", "OmniLight3D"):
+    if emitted_type in ("DirectionalLight3D", "OmniLight3D"):
         lines.append(f"light_color = {_color_literal(node.light_color)}")
         lines.append(f"light_energy = {node.light_energy}")
 
+    # AudioStreamPlayer3D / AudioStreamPlayer
+    if emitted_type in ("AudioStreamPlayer3D", "AudioStreamPlayer") and node.audio_stream:
+        _, godot_path = registry.resolve(node.audio_stream)
+        if godot_path:
+            ext_id = table.add_ext("AudioStream", godot_path)
+            lines.append(f'stream = ExtResource("{ext_id}")')
+        lines.append(f"autoplay = {str(node.audio_autoplay).lower()}")
+        lines.append(f"volume_db = {node.audio_volume_db}")
+
+    # GPUParticles3D
+    if emitted_type == "GPUParticles3D":
+        pmat_id = table.add_particle_material(node.particles_color, node.particles_lifetime)
+        lines.append(f"amount = {node.particles_amount}")
+        lines.append(f"lifetime = {node.particles_lifetime}")
+        lines.append(f'process_material = SubResource("{pmat_id}")')
+        lines.append("emitting = true")
+
     # MeshInstance3D for primitives
-    if node_type == "MeshInstance3D" and node.asset in PRIMITIVE_TYPES:
+    if emitted_type == "MeshInstance3D" and node.asset in PRIMITIVE_TYPES:
         mesh_id = table.add_primitive_mesh(node.asset)
         mat_id = table.add_material(node.material)
         lines.append(f'mesh = SubResource("{mesh_id}")')
@@ -256,17 +340,13 @@ def _emit_node_block(node: SceneNode, parent_path: str,
 
     # Script
     if node.script and node.script.strip():
-        script_path = f"res://scripts/{node.id}.gd"
-        ext_id = table.add_script(script_path)
+        ext_id = table.add_ext("Script", f"res://scripts/{node.id}.gd")
         lines.append(f'script = ExtResource("{ext_id}")')
 
-    lines.append("")  # blank line between nodes
+    lines.append("")
 
-    # ---- Children ----
-    # For bodies (CharacterBody3D / StaticBody3D / RigidBody3D / Area3D)
-    # with a primitive asset, auto-add a MeshInstance3D + CollisionShape3D child.
-    if (node_type in ("CharacterBody3D", "StaticBody3D", "RigidBody3D", "Area3D")
-            and node.asset in PRIMITIVE_TYPES):
+    # Auto-add MeshInstance3D child for physics-body primitives
+    if emitted_type in _3D_BODY_KINDS and node.asset in PRIMITIVE_TYPES:
         mesh_id = table.add_primitive_mesh(node.asset)
         mat_id = table.add_material(node.material)
         child_path = node.name if parent_path == "." else f"{parent_path}/{node.name}"
@@ -275,120 +355,240 @@ def _emit_node_block(node: SceneNode, parent_path: str,
         lines.append(f'material_override = SubResource("{mat_id}")')
         lines.append("")
 
+    # Inject the GLB instance child
+    if node.asset in GLB_ASSETS:
+        _, godot_path = registry.resolve(node.asset)
+        if godot_path:
+            ext_id = table.add_ext("PackedScene", godot_path)
+            child_path = node.name if parent_path == "." else f"{parent_path}/{node.name}"
+            lines.append(
+                f'[node name="{node.name}_Model" parent="{child_path}" '
+                f'instance=ExtResource("{ext_id}")]'
+            )
+            lines.append("")
+
     # Recurse
     child_path = node.name if parent_path == "." else f"{parent_path}/{node.name}"
     for child in node.children:
-        _emit_node_block(child, child_path, table, lines)
+        _emit_3d_node(child, child_path, table, registry, lines)
 
 
-def generate_tscn(spec: GameSceneSpec) -> Tuple[str, Dict[str, str]]:
-    """
-    Convert a validated GameSceneSpec into:
-    - the text of the main .tscn scene file
-    - a dict of {filename: source} for all .gd scripts referenced by the scene
-    """
+def _generate_tscn_3d(spec: GameSceneSpec, registry: AssetRegistry) -> Tuple[str, Dict[str, str]]:
     table = _ResourceTable()
     scripts: Dict[str, str] = {}
 
-    # Resource collection pass
+    # Pre-collect scripts from the tree
+    def collect_scripts(n: SceneNode) -> None:
+        if n.script and n.script.strip():
+            scripts[f"{n.id}.gd"] = _sanitize_gd_script(n.script)
+        for c in n.children:
+            collect_scripts(c)
     for n in spec.nodes:
-        _collect_resources(n, table, scripts)
+        collect_scripts(n)
 
-    # ---- Build header (ext_resources + sub_resources) ----
-    header: List[str] = []
     body: List[str] = []
 
-    # We have to know load_steps up front; it equals
-    # (#ext_resource lines) + (#sub_resource lines) + 1 for the root node.
-    load_steps = (len(table.ext_glbs)
-                  + len(table.ext_scripts)
-                  + len(table.sub_meshes)
-                  + len(table.sub_materials)
-                  + 2)  # +1 root node, +1 for WorldEnvironment sub-resource
-
-    header.append(f'[gd_scene load_steps={load_steps} format=3]')
-    header.append("")
-
-    # ext resources: scripts
-    for path, ext_id in table.ext_scripts.items():
-        header.append(f'[ext_resource type="Script" path="{path}" id="{ext_id}"]')
-
-    # ext resources: GLBs (treated as PackedScene refs)
-    for asset, ext_id in table.ext_glbs.items():
-        header.append(f'[ext_resource type="PackedScene" path="res://assets/{asset}" id="{ext_id}"]')
-
-    if table.ext_scripts or table.ext_glbs:
-        header.append("")
-
-    # sub resources: meshes
-    for sub_id, (mesh_type, props) in table.sub_meshes.items():
-        header.append(f'[sub_resource type="{mesh_type}" id="{sub_id}"]')
-        for k, v in props.items():
-            header.append(f"{k} = {v}")
-        header.append("")
-
-    # sub resources: materials (StandardMaterial3D)
-    for sub_id, mat in table.sub_materials.items():
-        header.append(f'[sub_resource type="StandardMaterial3D" id="{sub_id}"]')
-        header.append(f"albedo_color = {_color_literal(mat.color)}")
-        header.append(f"metallic = {mat.metallic}")
-        header.append(f"roughness = {mat.roughness}")
-        if mat.emission:
-            header.append("emission_enabled = true")
-            header.append(f"emission = {_color_literal(mat.emission)}")
-        header.append("")
-
-    # Environment sub-resource
-    env_id = _stable_id("Env", f"env:{spec.environment.sky_color}:{spec.environment.ambient_color}")
-    header.append(f'[sub_resource type="Environment" id="{env_id}"]')
-    header.append("background_mode = 1")  # Color
-    header.append(f"background_color = {_color_literal(spec.environment.sky_color)}")
-    header.append("ambient_light_source = 2")  # Color
-    header.append(f"ambient_light_color = {_color_literal(spec.environment.ambient_color)}")
-    header.append(f"ambient_light_energy = {spec.environment.ambient_energy}")
-    header.append("")
-
-    # ---- Root node ----
+    # Root + WorldEnvironment + Camera
     body.append(f'[node name="{spec.scene_name}" type="Node3D"]')
     body.append("")
 
-    # WorldEnvironment
+    env_id = _stable_id("Env", f"env:{spec.environment.sky_color}:{spec.environment.ambient_color}")
     body.append('[node name="WorldEnvironment" type="WorldEnvironment" parent="."]')
     body.append(f'environment = SubResource("{env_id}")')
     body.append("")
 
-    # Camera (auto-injected from spec.camera)
     cam_transform = _look_at_transform(spec.camera.position, spec.camera.look_at)
     body.append('[node name="Camera3D" type="Camera3D" parent="."]')
     body.append(f"transform = {cam_transform}")
     body.append("current = true")
     body.append("")
 
-    # User-defined nodes
     for n in spec.nodes:
-        _emit_node_block(n, ".", table, body)
+        _emit_3d_node(n, ".", table, registry, body)
 
-    # Re-emit GLB instances. GLBs are referenced as ext_resource PackedScenes;
-    # for nodes whose asset is a .glb we add an `instance =` line on the node.
-    # We do this by rewriting body lines: find lines that started a node with
-    # asset==GLB and inject the instance line. Simpler: do a post-pass on `spec`.
-    glb_lines = []
-    def _walk_glb(node: SceneNode, parent_path: str):
-        if node.asset in GLB_ASSETS:
-            ext_id = table.ext_glbs[node.asset]
-            # Add a child Node3D that instances the GLB
-            child_name = f"{node.name}_Model"
-            full_parent = node.name if parent_path == "." else f"{parent_path}/{node.name}"
-            glb_lines.append(f'[node name="{child_name}" parent="{full_parent}" instance=ExtResource("{ext_id}")]')
-            glb_lines.append("")
-        child_path = node.name if parent_path == "." else f"{parent_path}/{node.name}"
-        for c in node.children:
-            _walk_glb(c, child_path)
-    for n in spec.nodes:
-        _walk_glb(n, ".")
-    body.extend(glb_lines)
-
+    # Header
+    header = _build_header_3d(spec, table, env_id)
     return "\n".join(header + body) + "\n", scripts
+
+
+def _build_header_3d(spec: GameSceneSpec, table: _ResourceTable, env_id: str) -> List[str]:
+    load_steps = (
+        len(table.ext_resources)
+        + len(table.sub_meshes)
+        + len(table.sub_materials)
+        + len(table.sub_particle_mats)
+        + 2  # WorldEnvironment + camera root accounting
+    )
+    out: List[str] = [f"[gd_scene load_steps={load_steps} format=3]", ""]
+    for t, path, ext_id in table.ext_resources:
+        out.append(f'[ext_resource type="{t}" path="{path}" id="{ext_id}"]')
+    if table.ext_resources:
+        out.append("")
+    for sub_id, (mesh_type, props) in table.sub_meshes.items():
+        out.append(f'[sub_resource type="{mesh_type}" id="{sub_id}"]')
+        for k, v in props.items():
+            out.append(f"{k} = {v}")
+        out.append("")
+    for sub_id, mat in table.sub_materials.items():
+        out.append(f'[sub_resource type="StandardMaterial3D" id="{sub_id}"]')
+        out.append(f"albedo_color = {_color_literal(mat.color)}")
+        out.append(f"metallic = {mat.metallic}")
+        out.append(f"roughness = {mat.roughness}")
+        if mat.emission:
+            out.append("emission_enabled = true")
+            out.append(f"emission = {_color_literal(mat.emission)}")
+        out.append("")
+    for sub_id, pm in table.sub_particle_mats.items():
+        out.append(f'[sub_resource type="ParticleProcessMaterial" id="{sub_id}"]')
+        out.append(f"color = {_color_literal(pm['color'])}")
+        out.append("gravity = Vector3(0, -3, 0)")
+        out.append("initial_velocity_min = 1.0")
+        out.append("initial_velocity_max = 3.0")
+        out.append("")
+    out.append(f'[sub_resource type="Environment" id="{env_id}"]')
+    out.append("background_mode = 1")
+    out.append(f"background_color = {_color_literal(spec.environment.sky_color)}")
+    out.append("ambient_light_source = 2")
+    out.append(f"ambient_light_color = {_color_literal(spec.environment.ambient_color)}")
+    out.append(f"ambient_light_energy = {spec.environment.ambient_energy}")
+    out.append("")
+    return out
+
+
+# ===========================================================================
+# 2D path
+# ===========================================================================
+
+def _emit_2d_node(node: SceneNode, parent_path: str,
+                  table: _ResourceTable, registry: AssetRegistry,
+                  lines: List[str]) -> None:
+    node_type = node.kind
+    # If LLM emitted a 3D kind in a 2D scene, coerce to Node2D
+    if not _is_2d_kind(node_type):
+        node_type = "Node2D"
+
+    transform = _transform2d_literal(node.position, node.rotation, node.scale)
+    lines.append(f'[node name="{node.name}" type="{node_type}" parent="{parent_path}"]')
+    lines.append(f"transform = {transform}")
+
+    # Sprite2D texture
+    if node_type == "Sprite2D" and node.texture:
+        _, godot_path = registry.resolve(node.texture)
+        if godot_path:
+            ext_id = table.add_ext("Texture2D", godot_path)
+            lines.append(f'texture = ExtResource("{ext_id}")')
+        lines.append(f"modulate = {_color_literal(node.material.color if node.material else '#ffffff')}")
+
+    # Camera2D
+    if node_type == "Camera2D":
+        lines.append("zoom = Vector2(1, 1)")
+        lines.append("enabled = true")
+
+    # Audio
+    if node_type == "AudioStreamPlayer2D" and node.audio_stream:
+        _, godot_path = registry.resolve(node.audio_stream)
+        if godot_path:
+            ext_id = table.add_ext("AudioStream", godot_path)
+            lines.append(f'stream = ExtResource("{ext_id}")')
+        lines.append(f"autoplay = {str(node.audio_autoplay).lower()}")
+        lines.append(f"volume_db = {node.audio_volume_db}")
+
+    # Particles
+    if node_type == "GPUParticles2D":
+        pmat_id = table.add_particle_material(node.particles_color, node.particles_lifetime)
+        lines.append(f"amount = {node.particles_amount}")
+        lines.append(f"lifetime = {node.particles_lifetime}")
+        lines.append(f'process_material = SubResource("{pmat_id}")')
+        lines.append("emitting = true")
+
+    # Script
+    if node.script and node.script.strip():
+        ext_id = table.add_ext("Script", f"res://scripts/{node.id}.gd")
+        lines.append(f'script = ExtResource("{ext_id}")')
+
+    lines.append("")
+
+    # For 2D body kinds (Character/Static/Rigid/Area Body 2D) with a texture,
+    # auto-add a Sprite2D + CollisionShape2D child.
+    if node_type in _2D_BODY_KINDS and node.texture:
+        _, godot_path = registry.resolve(node.texture)
+        child_path = node.name if parent_path == "." else f"{parent_path}/{node.name}"
+        if godot_path:
+            ext_id = table.add_ext("Texture2D", godot_path)
+            lines.append(f'[node name="Sprite" type="Sprite2D" parent="{child_path}"]')
+            lines.append(f'texture = ExtResource("{ext_id}")')
+            lines.append("")
+
+    # Recurse
+    child_path = node.name if parent_path == "." else f"{parent_path}/{node.name}"
+    for child in node.children:
+        _emit_2d_node(child, child_path, table, registry, lines)
+
+
+def _generate_tscn_2d(spec: GameSceneSpec, registry: AssetRegistry) -> Tuple[str, Dict[str, str]]:
+    table = _ResourceTable()
+    scripts: Dict[str, str] = {}
+
+    def collect_scripts(n: SceneNode) -> None:
+        if n.script and n.script.strip():
+            scripts[f"{n.id}.gd"] = _sanitize_gd_script(n.script)
+        for c in n.children:
+            collect_scripts(c)
+    for n in spec.nodes:
+        collect_scripts(n)
+
+    body: List[str] = []
+    body.append(f'[node name="{spec.scene_name}" type="Node2D"]')
+    body.append("")
+
+    # If no Camera2D node was provided by the LLM, inject a default one
+    has_camera = any(n.kind == "Camera2D" for n in spec.nodes)
+    if not has_camera:
+        body.append('[node name="Camera2D" type="Camera2D" parent="."]')
+        body.append("position = Vector2(0, 0)")
+        body.append("enabled = true")
+        body.append("zoom = Vector2(1, 1)")
+        body.append("")
+
+    # If a sky color was provided, render a background ColorRect that fills
+    # the visible area. This avoids the export looking pitch black on first
+    # open in Godot.
+    body.append('[node name="Background" type="ColorRect" parent="."]')
+    body.append("offset_left = -640")
+    body.append("offset_top = -360")
+    body.append("offset_right = 640")
+    body.append("offset_bottom = 360")
+    body.append(f"color = {_color_literal(spec.environment.sky_color)}")
+    body.append("")
+
+    for n in spec.nodes:
+        _emit_2d_node(n, ".", table, registry, body)
+
+    header = _build_header_2d(table)
+    return "\n".join(header + body) + "\n", scripts
+
+
+def _build_header_2d(table: _ResourceTable) -> List[str]:
+    load_steps = (
+        len(table.ext_resources)
+        + len(table.sub_meshes)
+        + len(table.sub_materials)
+        + len(table.sub_particle_mats)
+        + 2
+    )
+    out: List[str] = [f"[gd_scene load_steps={load_steps} format=3]", ""]
+    for t, path, ext_id in table.ext_resources:
+        out.append(f'[ext_resource type="{t}" path="{path}" id="{ext_id}"]')
+    if table.ext_resources:
+        out.append("")
+    for sub_id, pm in table.sub_particle_mats.items():
+        out.append(f'[sub_resource type="ParticleProcessMaterial" id="{sub_id}"]')
+        out.append(f"color = {_color_literal(pm['color'])}")
+        out.append("gravity = Vector3(0, 98, 0)")
+        out.append("initial_velocity_min = 50.0")
+        out.append("initial_velocity_max = 150.0")
+        out.append("")
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -410,12 +610,12 @@ def generate_project_godot(spec: GameSceneSpec) -> str:
 
 
 def generate_default_gd_template(spec: GameSceneSpec) -> str:
-    """A small README-style .gd file shipped alongside the project."""
+    root_type = "Node2D" if spec.dimension == "2D" else "Node3D"
     return (
         "# Auto-generated by AI GameForge\n"
-        f"# Scene: {spec.scene_name}\n"
+        f"# Scene: {spec.scene_name}  (dimension: {spec.dimension})\n"
         f"# Description: {spec.description or '(no description)'}\n"
-        "extends Node3D\n\n"
+        f"extends {root_type}\n\n"
         "func _ready():\n"
         '\tprint("AI GameForge scene loaded.")\n'
     )

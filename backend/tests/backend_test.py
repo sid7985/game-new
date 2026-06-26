@@ -60,7 +60,7 @@ def test_api_root():
     r = requests.get(f"{BASE_URL}/api/", timeout=10)
     assert r.status_code == 200, r.text
     data = r.json()
-    assert data == {"service": "AI GameForge", "version": "1.0"}
+    assert data == {"service": "AI GameForge", "version": "1.1"}
 
 
 # ----------------------------- auth -----------------------------
@@ -145,7 +145,7 @@ class TestProjectsCRUD:
         assert data["name"] == "TEST_default"
         assert data["chat_history"] == []
         spec = data["spec"]
-        assert spec["schema_version"] == "1.0"
+        assert spec["schema_version"] == "1.1"
         node_ids = {n["id"] for n in spec["nodes"]}
         assert "ground" in node_ids
         assert "sun" in node_ids
@@ -194,7 +194,7 @@ class TestProjectsCRUD:
             "user_id": "user_someone_else",
             "name": "Not yours",
             "description": "",
-            "spec": {"schema_version": "1.0", "nodes": []},
+            "spec": {"schema_version": "1.1", "nodes": []},
             "chat_history": [],
             "created_at": "2026-01-01T00:00:00+00:00",
             "updated_at": "2026-01-01T00:00:00+00:00",
@@ -244,7 +244,7 @@ class TestGenerateScene:
         data = r.json()
         assert "spec" in data
         spec = data["spec"]
-        assert spec["schema_version"] == "1.0"
+        assert spec["schema_version"] == "1.1"
         assert spec.get("scene_name")
         assert spec.get("project_name")
         assert isinstance(spec.get("nodes"), list) and len(spec["nodes"]) > 0
@@ -323,7 +323,7 @@ class TestExport:
         _created_projects.append(pid)
 
         spec = {
-            "schema_version": "1.0",
+            "schema_version": "1.1",
             "project_name": "ScriptedProject",
             "scene_name": "Main",
             "description": "",
