@@ -54,12 +54,17 @@ class CreateProjectRequest(BaseModel):
 class GenerateSceneRequest(BaseModel):
     project_id: str
     prompt: str
+    # Optional: client-side current scene snapshot. If omitted, the server
+    # falls back to the project's stored spec. Either way, on refinement
+    # turns (chat_history non-empty) the current scene is passed to the LLM.
+    current_spec: Optional[dict] = None
 
 
 class GenerateSceneResponse(BaseModel):
     spec: dict
     assistant_message: str
     chat_history: List[ChatMessage]
+    is_refinement: bool = False
 
 
 class UpdateSpecRequest(BaseModel):
@@ -181,18 +186,29 @@ async def generate_scene(payload: GenerateSceneRequest,
 
     user_msg = ChatMessage(role="user", content=payload.prompt)
 
+    # Refinement turn = the project already has chat history. In that case
+    # we pass the current spec to the LLM so it can edit it. The client-
+    # supplied `current_spec` (if any) wins; otherwise we use the stored
+    # project spec.
+    is_refinement = bool(project.get("chat_history"))
+    current_spec_for_llm = None
+    if is_refinement:
+        current_spec_for_llm = payload.current_spec or project.get("spec")
+
     try:
         spec, _ = await generate_scene_spec(
             prompt=payload.prompt,
             session_id=payload.project_id,
+            current_spec=current_spec_for_llm,
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"LLM call failed: {e}")
 
+    verb = "Updated" if is_refinement else "Generated"
     assistant_summary = (
-        f"Generated '{spec.scene_name}' with {len(spec.nodes)} top-level node(s)."
+        f"{verb} '{spec.scene_name}' with {len(spec.nodes)} top-level node(s)."
     )
     assistant_msg = ChatMessage(role="assistant", content=assistant_summary)
 
@@ -207,7 +223,8 @@ async def generate_scene(payload: GenerateSceneRequest,
         "chat_history": new_history,
         "updated_at": now,
     }
-    if not project.get("chat_history"):
+    if not is_refinement:
+        # On the first prompt, adopt the AI-chosen project name.
         update_doc["name"] = spec.project_name
 
     await db.projects.update_one(
@@ -219,6 +236,7 @@ async def generate_scene(payload: GenerateSceneRequest,
         spec=spec_dict,
         assistant_message=assistant_summary,
         chat_history=[ChatMessage(**m) for m in new_history],
+        is_refinement=is_refinement,
     )
 
 

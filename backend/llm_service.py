@@ -10,7 +10,7 @@ import json
 import logging
 import os
 import re
-from typing import Tuple
+from typing import Optional, Tuple
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
@@ -31,6 +31,24 @@ Your ONLY job is to translate the user's natural-language game-scene request
 into a single JSON object that exactly matches the GameSceneSpec schema below.
 You MUST NOT output anything else - no markdown fences, no prose, no
 explanations, no preamble. Output ONLY the JSON object.
+
+# How to handle refinement turns
+
+If the user's message contains a block marked
+  <CURRENT_SCENE_JSON>
+  {{...existing GameSceneSpec...}}
+  </CURRENT_SCENE_JSON>
+then treat the user's instruction as a refinement of that existing scene.
+
+Rules for refinement:
+- PRESERVE every node, transform, material, script, light, camera, and
+  environment setting that the user did NOT explicitly ask to change.
+- Re-emit the COMPLETE, updated GameSceneSpec (not a diff). Keep all
+  existing `id` values stable for nodes the user didn't ask to remove,
+  so the UI can track them across turns.
+- Add, modify, or remove only what the user actually requested.
+- The output schema is identical regardless of whether this is a fresh
+  scene or a refinement.
 
 # GameSceneSpec schema (v1.0)
 
@@ -73,8 +91,10 @@ explanations, no preamble. Output ONLY the JSON object.
 
 # Rules
 
-1. Always include a ground/floor (StaticBody3D with asset "plane"), a key
-   light (DirectionalLight3D), and at least one gameplay node.
+1. For a FRESH scene (no <CURRENT_SCENE_JSON> block): always include a
+   ground/floor (StaticBody3D with asset "plane"), a key light
+   (DirectionalLight3D), and at least one gameplay node.
+   For a refinement: do NOT re-add a ground or light if one already exists.
 2. Choose `kind` according to physics needs:
      - player or moving actor      -> CharacterBody3D
      - static scenery / ground     -> StaticBody3D
@@ -131,7 +151,19 @@ def _extract_json_object(text: str) -> str:
     return text[start:]
 
 
-async def generate_scene_spec(prompt: str, session_id: str) -> Tuple[GameSceneSpec, dict]:
+async def generate_scene_spec(
+    prompt: str,
+    session_id: str,
+    current_spec: Optional[dict] = None,
+) -> Tuple[GameSceneSpec, dict]:
+    """
+    Call Claude Sonnet via the Emergent universal key, parse and validate
+    the result into a GameSceneSpec.
+
+    If ``current_spec`` is provided (non-empty dict), this is treated as a
+    refinement turn: the prior scene JSON is embedded in the user message
+    so the model can edit it while preserving everything else.
+    """
     if not EMERGENT_LLM_KEY:
         raise RuntimeError("EMERGENT_LLM_KEY is not configured on the backend.")
 
@@ -141,7 +173,24 @@ async def generate_scene_spec(prompt: str, session_id: str) -> Tuple[GameSceneSp
         system_message=SYSTEM_PROMPT,
     ).with_model("anthropic", "claude-sonnet-4-6")
 
-    user_msg = UserMessage(text=prompt.strip() or "Build a small 3D test scene.")
+    instruction = prompt.strip() or "Build a small 3D test scene."
+    if current_spec:
+        # Embed the prior spec in a tagged block so the system prompt's
+        # refinement rules kick in. Use compact JSON to save tokens.
+        try:
+            spec_json = json.dumps(current_spec, separators=(",", ":"))
+        except (TypeError, ValueError):
+            spec_json = "{}"
+        user_text = (
+            f"User instruction: {instruction}\n\n"
+            f"<CURRENT_SCENE_JSON>\n{spec_json}\n</CURRENT_SCENE_JSON>\n\n"
+            "Apply the user instruction to the scene above and return the "
+            "complete updated GameSceneSpec JSON object only."
+        )
+    else:
+        user_text = instruction
+
+    user_msg = UserMessage(text=user_text)
 
     raw = await chat.send_message(user_msg)
     if not isinstance(raw, str):

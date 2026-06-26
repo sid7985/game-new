@@ -30,6 +30,7 @@ function Bubble({ msg }) {
 export default function ChatPanel({ history, onSubmit, isLoading }) {
   const [text, setText] = useState("");
   const scrollerRef = useRef(null);
+  const isRefining = (history?.length || 0) > 0;
 
   useEffect(() => {
     if (scrollerRef.current) {
@@ -51,8 +52,18 @@ export default function ChatPanel({ history, onSubmit, isLoading }) {
         <div className="text-[11px] uppercase tracking-wider text-[#71717A] font-mono">
           AI Composer
         </div>
-        <div className="text-xs text-[#A1A1AA] mt-1">
-          Claude Sonnet · GameSceneSpec v1.0
+        <div className="text-xs text-[#A1A1AA] mt-1 flex items-center gap-1.5">
+          {isRefining ? (
+            <span
+              data-testid="chat-refinement-indicator"
+              className="inline-flex items-center gap-1.5 text-[#00E5FF]"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#00E5FF]" />
+              Refining current scene
+            </span>
+          ) : (
+            <span>Claude Sonnet · GameSceneSpec v1.0</span>
+          )}
         </div>
       </div>
 
@@ -117,7 +128,11 @@ export default function ChatPanel({ history, onSubmit, isLoading }) {
             }
           }}
           rows={2}
-          placeholder="Describe the 3D scene you want to build…"
+          placeholder={
+            isRefining
+              ? "Refine the scene… e.g. 'make the enemy taller'"
+              : "Describe the 3D scene you want to build…"
+          }
           disabled={isLoading}
           className="flex-1 bg-transparent text-sm text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none resize-none leading-snug disabled:opacity-50"
         />

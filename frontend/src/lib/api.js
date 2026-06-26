@@ -52,8 +52,12 @@ export async function updateSpec(project_id, spec) {
 
 // --- AI generation -------------------------------------------------------
 
-export async function generateScene(project_id, prompt) {
-  const { data } = await api.post("/generate-scene", { project_id, prompt });
+export async function generateScene(project_id, prompt, current_spec) {
+  const { data } = await api.post("/generate-scene", {
+    project_id,
+    prompt,
+    current_spec: current_spec ?? null,
+  });
   return data;
 }
 

@@ -57,7 +57,9 @@ export default function ForgeWorkspace() {
     );
 
     try {
-      const res = await generateScene(project_id, prompt);
+      // Pass the current scene spec so the backend treats subsequent prompts
+      // as refinements (Claude edits the existing scene instead of rebuilding).
+      const res = await generateScene(project_id, prompt, project?.spec);
       setProject((prev) =>
         prev
           ? {

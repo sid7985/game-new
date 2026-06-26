@@ -1,7 +1,7 @@
 /* eslint-disable react/no-unknown-property */
 import React, { Suspense, useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
-import { OrbitControls, Grid } from "@react-three/drei";
+import { OrbitControls, Grid, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 
 const degToRad = THREE.MathUtils.degToRad;
@@ -21,63 +21,38 @@ const toScale = (v) => {
   return [Number(v.x) || 1, Number(v.y) || 1, Number(v.z) || 1];
 };
 
-const GLB_FALLBACK = {
-  "robot.glb":  { color: "#FFB300", shape: "capsule" },
-  "coin.glb":   { color: "#FFD54F", shape: "cylinder" },
-  "tree.glb":   { color: "#66BB6A", shape: "cone" },
-  "barrel.glb": { color: "#8D6E63", shape: "cylinder" },
-  "crate.glb":  { color: "#A1887F", shape: "cube" },
-};
-
 const PRIMITIVE_SHAPES = ["cube", "sphere", "plane", "capsule", "cylinder"];
 
+const GLB_ASSETS = new Set([
+  "robot.glb",
+  "coin.glb",
+  "tree.glb",
+  "barrel.glb",
+  "crate.glb",
+]);
+
+// Pre-warm the GLB cache so the first prompt feels instant.
+GLB_ASSETS.forEach((name) => {
+  useGLTF.preload(`/assets/${name}`);
+});
+
 /* ------------------------------------------------------------------ */
-/*  Render a single node (no recursion -- we flatten the tree first). */
+/*  GLB renderer — loads the real .glb from public/assets via drei.   */
 /* ------------------------------------------------------------------ */
 
-function NodeMesh({ asset, mat }) {
-  // GLB placeholder
-  if (asset in GLB_FALLBACK) {
-    const cfg = GLB_FALLBACK[asset];
-    if (cfg.shape === "capsule") {
-      return (
-        <mesh castShadow>
-          <capsuleGeometry args={[0.45, 1.1, 8, 16]} />
-          <meshStandardMaterial color={cfg.color} metalness={0.1} roughness={0.6} />
-        </mesh>
-      );
-    }
-    if (cfg.shape === "cylinder") {
-      return (
-        <mesh castShadow>
-          <cylinderGeometry args={[0.35, 0.35, 0.18, 24]} />
-          <meshStandardMaterial color={cfg.color} metalness={0.1} roughness={0.6} />
-        </mesh>
-      );
-    }
-    if (cfg.shape === "cone") {
-      return (
-        <group>
-          <mesh castShadow position={[0, 0.4, 0]}>
-            <coneGeometry args={[0.6, 1.4, 8]} />
-            <meshStandardMaterial color="#2e7d32" roughness={0.9} />
-          </mesh>
-          <mesh castShadow position={[0, -0.3, 0]}>
-            <cylinderGeometry args={[0.12, 0.12, 0.6, 8]} />
-            <meshStandardMaterial color="#5d4037" roughness={0.95} />
-          </mesh>
-        </group>
-      );
-    }
-    return (
-      <mesh castShadow>
-        <boxGeometry args={[0.8, 0.8, 0.8]} />
-        <meshStandardMaterial color={cfg.color} metalness={0.1} roughness={0.6} />
-      </mesh>
-    );
-  }
+function GlbModel({ asset }) {
+  const { scene } = useGLTF(`/assets/${asset}`);
+  // Clone so multiple instances of the same model don't share a transform
+  // (otherwise moving one moves them all).
+  const cloned = useMemo(() => scene.clone(true), [scene]);
+  return <primitive object={cloned} />;
+}
 
-  // Primitives
+/* ------------------------------------------------------------------ */
+/*  Primitive mesh renderer                                           */
+/* ------------------------------------------------------------------ */
+
+function PrimitiveMesh({ asset, mat }) {
   if (!PRIMITIVE_SHAPES.includes(asset)) return null;
 
   const color = mat?.color || "#cccccc";
@@ -137,6 +112,10 @@ function NodeMesh({ asset, mat }) {
   return null;
 }
 
+/* ------------------------------------------------------------------ */
+/*  Node renderer (no recursion — Babel-safe).                        */
+/* ------------------------------------------------------------------ */
+
 function NodeRender({ node }) {
   const kind = node.kind || "Node3D";
   const position = toVec3(node.position);
@@ -163,21 +142,26 @@ function NodeRender({ node }) {
   }
   if (kind === "Camera3D") return null;
 
+  const asset = node.asset;
+  const body = GLB_ASSETS.has(asset)
+    ? <GlbModel asset={asset} />
+    : <PrimitiveMesh asset={asset} mat={node.material} />;
+
   return (
-    <group position={position} rotation={toEuler(node.rotation)} scale={toScale(node.scale)} name={node.name}>
-      <NodeMesh asset={node.asset} mat={node.material} />
+    <group
+      position={position}
+      rotation={toEuler(node.rotation)}
+      scale={toScale(node.scale)}
+      name={node.name}
+    >
+      {body}
     </group>
   );
 }
 
 /**
- * Flatten the spec's node tree into a flat array (with accumulated transforms)
- * so we never need a self-recursive React component.
- *
- * For now we only honor the position/rotation/scale of the top-level node
- * and bake child transforms relative to world (additive position). This is
- * sufficient for the MVP scenes the AI produces and avoids the babel
- * traversal explosion we hit with deep recursive components.
+ * Flatten the spec's node tree into a flat array (with accumulated transforms).
+ * Iterative — no self-recursive React components.
  */
 function flattenForRender(nodes) {
   const out = [];
