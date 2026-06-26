@@ -14,6 +14,7 @@ import ChatPanel from "../components/forge/ChatPanel";
 import Viewport from "../components/forge/Viewport";
 import ViewportOverlay from "../components/forge/ViewportOverlay";
 import AssetManager from "../components/forge/AssetManager";
+import GithubDeployModal from "../components/forge/GithubDeployModal";
 
 export default function ForgeWorkspace() {
   const { project_id } = useParams();
@@ -27,6 +28,7 @@ export default function ForgeWorkspace() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(null);
   const [assetMgrCollapsed, setAssetMgrCollapsed] = useState(false);
+  const [githubOpen, setGithubOpen] = useState(false);
 
   const loadProject = useCallback(async () => {
     try {
@@ -127,8 +129,15 @@ export default function ForgeWorkspace() {
         user={user}
         onExport={handleExport}
         isExporting={exporting}
+        onDeployGithub={() => setGithubOpen(true)}
         onLogout={handleLogout}
         onOpenDashboard={() => navigate("/dashboard")}
+      />
+
+      <GithubDeployModal
+        project_id={project_id}
+        open={githubOpen}
+        onClose={() => setGithubOpen(false)}
       />
 
       <div className="flex-1 flex overflow-hidden">

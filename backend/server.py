@@ -16,18 +16,22 @@ load_dotenv(ROOT_DIR / ".env")
 from auth import router as auth_router  # noqa: E402
 from projects import router as projects_router  # noqa: E402
 from user_assets import router as user_assets_router  # noqa: E402
+from asset_resolver import router as asset_resolver_router  # noqa: E402
+from github_deploy import router as github_deploy_router  # noqa: E402
 
 app = FastAPI(title="AI GameForge")
 
 
 @app.get("/api/")
 async def root():
-    return {"service": "AI GameForge", "version": "1.1"}
+    return {"service": "AI GameForge", "version": "1.2"}
 
 
 app.include_router(auth_router)
 app.include_router(projects_router)
 app.include_router(user_assets_router)
+app.include_router(asset_resolver_router)
+app.include_router(github_deploy_router)
 
 allowed_origins = os.environ.get("CORS_ORIGINS", "*").split(",")
 app.add_middleware(

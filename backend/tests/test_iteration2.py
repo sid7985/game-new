@@ -302,7 +302,8 @@ class TestRefinement:
         col = (mat.get("color") or "").lower()
         # Loose check: still orange-ish
         if re.match(r"^#[0-9a-f]{6}$", col):
-            r_, _g_, b_ = int(col[1:3], 16), int(col[3:5], 16), int(col[5:7], 16)
+            r_ = int(col[1:3], 16)
+            b_ = int(col[5:7], 16)
             assert r_ >= 0xB0 and b_ <= 0x80, f"Enemy color drift: {col}"
         sy = (enemy3.get("scale") or {}).get("y", 1.0)
         assert sy > 1.0, f"Enemy scale.y dropped: {sy}"

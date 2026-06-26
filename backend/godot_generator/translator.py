@@ -197,12 +197,15 @@ PRIMITIVE_TO_MESH = {
     "cylinder": ("CylinderMesh", {}),
 }
 
+# Dimension-agnostic kinds: valid in BOTH 2D and 3D scenes.
+_AGNOSTIC_KINDS = {"AudioStreamPlayer"}
+
 # Which kinds emit which Godot type. Lights/audio/particles handled separately.
 _2D_KINDS = {
     "Node2D", "Sprite2D",
     "CharacterBody2D", "StaticBody2D", "RigidBody2D", "Area2D",
     "Camera2D", "AudioStreamPlayer2D", "GPUParticles2D",
-}
+} | _AGNOSTIC_KINDS
 _3D_BODY_KINDS = {
     "CharacterBody3D", "StaticBody3D", "RigidBody3D", "Area3D",
 }
@@ -211,6 +214,11 @@ _2D_BODY_KINDS = {"CharacterBody2D", "StaticBody2D", "RigidBody2D", "Area2D"}
 
 def _is_2d_kind(kind: str) -> bool:
     return kind in _2D_KINDS
+
+
+def _is_pure_2d_kind(kind: str) -> bool:
+    """2D-only kinds -- the 3D path uses this to know when to coerce."""
+    return kind in _2D_KINDS and kind not in _AGNOSTIC_KINDS
 
 
 # ---------------------------------------------------------------------------
@@ -236,12 +244,11 @@ class _ResourceTable:
     def __init__(self) -> None:
         self.sub_meshes: Dict[str, Tuple[str, dict]] = {}
         self.sub_materials: Dict[str, Material] = {}
+        # textured materials: sub_id -> (Material, ext_id of texture or None)
+        self.sub_textured_materials: Dict[str, Tuple[Material, Optional[str]]] = {}
         self.sub_particle_mats: Dict[str, dict] = {}
-        # ext_resource registry: ext_id -> (type, godot_path)
-        # We keep the *source filename* keyed in `_ext_by_file` so two refs
-        # to the same file share one ext_id.
-        self.ext_resources: List[Tuple[str, str, str]] = []  # (type, path, ext_id)
-        self._ext_by_file: Dict[str, str] = {}               # godot_path -> ext_id
+        self.ext_resources: List[Tuple[str, str, str]] = []
+        self._ext_by_file: Dict[str, str] = {}
         self._ext_counter = 0
 
     def add_primitive_mesh(self, primitive: str) -> str:
@@ -255,6 +262,13 @@ class _ResourceTable:
         sub_id = _stable_id("Material", key)
         if sub_id not in self.sub_materials:
             self.sub_materials[sub_id] = mat
+        return sub_id
+
+    def add_textured_material(self, mat: Material, tex_ext_id: Optional[str]) -> str:
+        key = f"texmat:{mat.color}:{mat.metallic}:{mat.roughness}:{mat.emission}:{tex_ext_id}"
+        sub_id = _stable_id("TexMaterial", key)
+        if sub_id not in self.sub_textured_materials:
+            self.sub_textured_materials[sub_id] = (mat, tex_ext_id)
         return sub_id
 
     def add_particle_material(self, color: str, lifetime: float) -> str:
@@ -296,8 +310,8 @@ def _emit_3d_node(node: SceneNode, parent_path: str,
                   lines: List[str]) -> None:
     node_type = node.kind
 
-    # If the LLM mistakenly used a 2D kind in a 3D scene, fall back to Node3D
-    if _is_2d_kind(node_type):
+    # If the LLM mistakenly used a pure-2D kind in a 3D scene, fall back to Node3D
+    if _is_pure_2d_kind(node_type):
         node_type = "Node3D"
 
     # Decide the actual emitted Godot type for nodes with GLB assets
@@ -331,10 +345,15 @@ def _emit_3d_node(node: SceneNode, parent_path: str,
         lines.append(f'process_material = SubResource("{pmat_id}")')
         lines.append("emitting = true")
 
-    # MeshInstance3D for primitives
+    # MeshInstance3D for primitives -- with optional albedo texture
     if emitted_type == "MeshInstance3D" and node.asset in PRIMITIVE_TYPES:
         mesh_id = table.add_primitive_mesh(node.asset)
-        mat_id = table.add_material(node.material)
+        if node.texture:
+            _, tex_path = registry.resolve(node.texture)
+            tex_ext = table.add_ext("Texture2D", tex_path) if tex_path else None
+            mat_id = table.add_textured_material(node.material, tex_ext)
+        else:
+            mat_id = table.add_material(node.material)
         lines.append(f'mesh = SubResource("{mesh_id}")')
         lines.append(f'material_override = SubResource("{mat_id}")')
 
@@ -345,10 +364,15 @@ def _emit_3d_node(node: SceneNode, parent_path: str,
 
     lines.append("")
 
-    # Auto-add MeshInstance3D child for physics-body primitives
+    # Auto-add MeshInstance3D child for physics-body primitives (with optional albedo texture)
     if emitted_type in _3D_BODY_KINDS and node.asset in PRIMITIVE_TYPES:
         mesh_id = table.add_primitive_mesh(node.asset)
-        mat_id = table.add_material(node.material)
+        if node.texture:
+            _, tex_path = registry.resolve(node.texture)
+            tex_ext = table.add_ext("Texture2D", tex_path) if tex_path else None
+            mat_id = table.add_textured_material(node.material, tex_ext)
+        else:
+            mat_id = table.add_material(node.material)
         child_path = node.name if parent_path == "." else f"{parent_path}/{node.name}"
         lines.append(f'[node name="Mesh" type="MeshInstance3D" parent="{child_path}"]')
         lines.append(f'mesh = SubResource("{mesh_id}")')
@@ -416,8 +440,9 @@ def _build_header_3d(spec: GameSceneSpec, table: _ResourceTable, env_id: str) ->
         len(table.ext_resources)
         + len(table.sub_meshes)
         + len(table.sub_materials)
+        + len(table.sub_textured_materials)
         + len(table.sub_particle_mats)
-        + 2  # WorldEnvironment + camera root accounting
+        + 2
     )
     out: List[str] = [f"[gd_scene load_steps={load_steps} format=3]", ""]
     for t, path, ext_id in table.ext_resources:
@@ -432,6 +457,17 @@ def _build_header_3d(spec: GameSceneSpec, table: _ResourceTable, env_id: str) ->
     for sub_id, mat in table.sub_materials.items():
         out.append(f'[sub_resource type="StandardMaterial3D" id="{sub_id}"]')
         out.append(f"albedo_color = {_color_literal(mat.color)}")
+        out.append(f"metallic = {mat.metallic}")
+        out.append(f"roughness = {mat.roughness}")
+        if mat.emission:
+            out.append("emission_enabled = true")
+            out.append(f"emission = {_color_literal(mat.emission)}")
+        out.append("")
+    for sub_id, (mat, tex_ext_id) in table.sub_textured_materials.items():
+        out.append(f'[sub_resource type="StandardMaterial3D" id="{sub_id}"]')
+        out.append(f"albedo_color = {_color_literal(mat.color)}")
+        if tex_ext_id is not None:
+            out.append(f'albedo_texture = ExtResource("{tex_ext_id}")')
         out.append(f"metallic = {mat.metallic}")
         out.append(f"roughness = {mat.roughness}")
         if mat.emission:
@@ -484,8 +520,8 @@ def _emit_2d_node(node: SceneNode, parent_path: str,
         lines.append("zoom = Vector2(1, 1)")
         lines.append("enabled = true")
 
-    # Audio
-    if node_type == "AudioStreamPlayer2D" and node.audio_stream:
+    # Audio (AudioStreamPlayer or AudioStreamPlayer2D)
+    if node_type in ("AudioStreamPlayer2D", "AudioStreamPlayer") and node.audio_stream:
         _, godot_path = registry.resolve(node.audio_stream)
         if godot_path:
             ext_id = table.add_ext("AudioStream", godot_path)
@@ -595,18 +631,8 @@ def _build_header_2d(table: _ResourceTable) -> List[str]:
 # project.godot
 # ---------------------------------------------------------------------------
 
-def generate_project_godot(spec: GameSceneSpec) -> str:
-    return (
-        "; Godot 4 project file generated by AI GameForge.\n"
-        "; Do not edit unless you know what you are doing.\n\n"
-        "config_version=5\n\n"
-        "[application]\n\n"
-        f'config/name="{spec.project_name}"\n'
-        f'run/main_scene="res://{spec.scene_name}.tscn"\n'
-        'config/features=PackedStringArray("4.2", "Forward Plus")\n\n'
-        "[rendering]\n\n"
-        'renderer/rendering_method="forward_plus"\n'
-    )
+# project.godot generation lives in `deploy.py` now -- the translator only
+# emits scene `.tscn` text and GDScript file contents.
 
 
 def generate_default_gd_template(spec: GameSceneSpec) -> str:

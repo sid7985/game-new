@@ -100,3 +100,36 @@ export async function deleteUserAsset(project_id, filename) {
 export function userAssetUrl(project_id, filename) {
   return `${API}/projects/${project_id}/assets/${encodeURIComponent(filename)}`;
 }
+
+// --- Asset Resolution ----------------------------------------------------
+
+export async function generateAsset(project_id, { type, prompt, filename }) {
+  const { data } = await api.post(
+    `/projects/${project_id}/assets/generate`,
+    { type, prompt, filename: filename || null }
+  );
+  return data;
+}
+
+export async function fetchAsset(project_id, { type, query }) {
+  const { data } = await api.post(
+    `/projects/${project_id}/assets/fetch`,
+    { type, query }
+  );
+  return data;
+}
+
+// --- GitHub Deploy -------------------------------------------------------
+
+export async function exportToGithub(project_id, { pat, repo_name, private: isPrivate, commit_message }) {
+  const { data } = await api.post(
+    `/export-github/${project_id}`,
+    {
+      pat,
+      repo_name,
+      private: isPrivate ?? true,
+      commit_message: commit_message || null,
+    }
+  );
+  return data;
+}

@@ -37,39 +37,45 @@ Your ONLY job is to translate the user's natural-language game request into
 exactly ONE JSON object. You MUST NOT output anything else - no markdown
 fences, no prose, no explanations, no preamble.
 
-You may return EITHER:
+# Your responsibility: COMPLETE PLAYABLE GAMES
+
+You must create complete, playable games:
+  * Every gameplay entity (player, enemies, pickups) gets a visual asset.
+    DO NOT leave entities as untextured grey primitives unless the user
+    explicitly asked for placeholder/wireframe look.
+  * Add audio feedback for key actions: jump (jump.wav), pickup
+    (coin_pickup.wav), death (explosion.wav). Include background_music.wav
+    on autoplay+loop unless the user asked for silence.
+  * Every player/enemy GDScript must wire its audio: when the script calls
+    `velocity.y = JUMP` (jump), the next line should be `$JumpSound.play()`.
+    Make sure a sibling node named `JumpSound` (or `JumpSfx`) exists as
+    AudioStreamPlayer for the wiring to resolve.
+  * 2D games use Sprite2D with a `texture` set. 3D primitives use
+    `material.color` (and `texture` for albedo when a texture is available).
+    For GLB-backed nodes use `asset` only.
+
+# Output: EITHER scene JSON OR ask_user
+
+You may return:
   (A) A complete GameSceneSpec (the scene), OR
-  (B) An `ask_user` clarification object (described below).
+  (B) An `ask_user` clarification object.
 
-# (B) When to use ask_user instead of a scene
-
-If the user's instruction conflicts with the available assets or with engine
-capabilities (e.g. trying to use a .wav file as a visual texture, a .png as
-a 3D mesh, an asset that wasn't uploaded, mixing 2D nodes into a 3D scene
-when ambiguous, etc.), you MUST NOT guess. Return EXACTLY:
+If the user's instruction conflicts with available assets or engine
+capabilities (audio used as texture, .png as 3D mesh, unknown user file,
+ambiguous 2D vs 3D, etc.), return ask_user. Do not hallucinate.
 
   {{ "action": "ask_user", "question": "<one specific question, <=200 chars>" }}
 
-Examples that warrant ask_user:
-  - User: "use 'jump.wav' as the player's texture" -> ask if they meant a
-    sound effect for jumping, or if they intended to upload a PNG.
-  - User: "make the enemy use my model.glb" but model.glb wasn't uploaded
-    -> ask if they meant one of the built-in GLBs or want to upload one.
-  - User: "convert this to 2D" on a 3D scene -> ask whether to keep player /
-    enemies as 2D sprites (and if so, which texture to use).
-
-# (A) GameSceneSpec schema v1.1
+# GameSceneSpec schema v1.1
 
 {{
   "schema_version": "1.1",
   "dimension": "2D" | "3D",
-  "project_name": "<short PascalCase, no spaces>",
-  "scene_name":   "<short PascalCase, no spaces>",
+  "project_name": "<short PascalCase>",
+  "scene_name":   "<short PascalCase>",
   "description":  "<1-2 sentences>",
   "environment":  {{
-    "sky_color":     "<#rrggbb>",
-    "ambient_color": "<#rrggbb>",
-    "ambient_energy": <0..2>
+    "sky_color": "<#rrggbb>", "ambient_color": "<#rrggbb>", "ambient_energy": <0..2>
   }},
   "camera": {{
     "position": {{"x": <num>, "y": <num>, "z": <num>}},
@@ -77,12 +83,12 @@ Examples that warrant ask_user:
   }},
   "nodes": [
     {{
-      "id":   "<unique snake_case id>",
-      "name": "<PascalCase name>",
+      "id": "<unique snake_case>",
+      "name": "<PascalCase>",
       "kind": "<see allowed kinds below>",
-      "asset":         "<primitive name OR built-in GLB OR null>",
-      "texture":       "<filename of a .png/.jpg asset OR null>",
-      "audio_stream":  "<filename of a .wav/.mp3 asset OR null>",
+      "asset":        "<primitive name OR built-in GLB OR null>",
+      "texture":      "<filename of a .png/.jpg asset OR null>",
+      "audio_stream": "<filename of a .wav/.mp3 asset OR null>",
       "audio_autoplay":  <true|false>,
       "audio_volume_db": <-80..6>,
       "audio_loop":      <true|false>,
@@ -124,44 +130,29 @@ Built-in audio files: {sorted(BUILTIN_AUDIO)}
 
 # Rules
 
-1. Decide `dimension` from the user's wording:
-     - "3D", "FPS", "third-person", "RPG", "3D platformer"  -> "3D"
-     - "2D", "top-down shooter", "side-scroller", "platformer" (no 3D word),
-       "pixel-art", "Mario-style"                            -> "2D"
-   If genuinely ambiguous, choose "3D" by default.
+1. Pick `dimension` from the user's wording. "3D / FPS / RPG / third-person"
+   -> 3D. "2D / top-down / side-scroller / pixel-art / Mario-style" -> 2D.
+   Default 3D when ambiguous.
 
-2. For 3D scenes always include: ground (StaticBody3D + plane), a key light
-   (DirectionalLight3D), and at least one gameplay node.
-   For 2D scenes include: a ground (StaticBody2D at the bottom of the
+2. 3D scene must include: ground (StaticBody3D + plane), a key light
+   (DirectionalLight3D), at least one gameplay node.
+   2D scene must include: ground (StaticBody2D at the bottom of the
    screen), at least one gameplay node, and a Camera2D centered on the
-   action. 2D coordinates use pixels; the visible viewport is roughly
-   1280x720 with origin at top-left (Godot's default).
+   action. 2D coords are pixels; visible viewport ~1280x720, origin
+   top-left.
 
-3. `asset` (the geometric/visual source) MUST be one of:
-     - a 3D primitive ({sorted(PRIMITIVE_TYPES)}), or
-     - a built-in GLB ({sorted(GLB_ASSETS)}), or
-     - null.
-   Never invent new asset names. Primitives are 3D-only; in a 2D scene set
-   asset to null and use `texture` instead.
-
-4. `texture` is for 2D Sprite2D nodes and must be either:
-     - a user-uploaded image filename listed above, or
-     - null.
-   Never invent texture filenames. If the user references an unknown one,
-   return `ask_user`.
-
-5. `audio_stream` must be either:
-     - a built-in audio filename ({sorted(BUILTIN_AUDIO)}), or
-     - a user-uploaded .wav/.mp3 filename listed above, or
-     - null.
-
-6. Hex colors are 7 chars like "#3498db".
-7. Use tabs for GDScript indentation.
-8. Names/ids must use only [A-Za-z0-9_-].
-9. For refinement turns (a <CURRENT_SCENE_JSON> block is present in the
-   user message), preserve every node/property the user did not ask to
-   change. Reuse existing `id` values.
-10. Output ONLY the JSON object. No prose. No code fences.
+3. `asset` MUST be one of: a 3D primitive, a built-in GLB, or null.
+4. `texture` MUST be a user-uploaded image filename listed above OR null.
+   Never invent texture filenames; if missing, return ask_user.
+5. `audio_stream` MUST be a built-in audio name or a user-uploaded
+   .wav/.mp3 listed above. Never invent audio filenames.
+6. Use tabs for GDScript indentation. Wire audio in scripts by calling
+   `$AudioNodeName.play()` -- match the AudioStreamPlayer's `name`.
+7. For refinement turns (`<CURRENT_SCENE_JSON>` block present), preserve
+   every node/property the user did not ask to change. Reuse `id` values.
+8. Hex colors are 7 chars (#3498db).
+9. Names/ids must use only [A-Za-z0-9_-].
+10. Output ONLY the JSON object. No prose. No code fences. No trailing text.
 """
 
 

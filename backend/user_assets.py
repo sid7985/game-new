@@ -48,15 +48,41 @@ class UserAsset(BaseModel):
 
 
 def _safe_filename(raw: str) -> str:
-    name = Path(raw).name  # strip any directory components
-    if not name or len(name) > 96 or name.startswith("."):
+    """
+    Reject anything that looks like a path-traversal attempt. Returns
+    the basename if safe; raises HTTPException(400) otherwise. This is
+    strict: callers that want to *sanitize* odd-but-not-malicious names
+    should preprocess via `_sanitize_upload_filename` first.
+    """
+    if not raw:
         raise HTTPException(400, "Invalid filename")
-    if ".." in name or "/" in name or "\\" in name:
+    if "/" in raw or "\\" in raw or ".." in raw:
+        raise HTTPException(400, "Invalid filename: path components not allowed")
+    name = Path(raw).name
+    if not name or name != raw or len(name) > 96 or name.startswith("."):
         raise HTTPException(400, "Invalid filename")
     if not _SAFE_NAME.match(name):
-        # Replace unsafe chars with underscore
-        name = re.sub(r"[^A-Za-z0-9._-]", "_", name)
+        raise HTTPException(
+            400,
+            "Invalid filename: only [A-Za-z0-9._-] are permitted",
+        )
     return name
+
+
+def _sanitize_upload_filename(raw: str) -> str:
+    """For incoming uploads: reject traversal, but replace spaces and
+    other harmless-but-noisy characters so the file is still accepted."""
+    if not raw:
+        raise HTTPException(400, "Invalid filename")
+    if "/" in raw or "\\" in raw or ".." in raw:
+        raise HTTPException(400, "Invalid filename: path components not allowed")
+    name = Path(raw).name
+    if not name or name.startswith(".") or len(name) > 96:
+        raise HTTPException(400, "Invalid filename")
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", name)
+    if not cleaned or cleaned.startswith("."):
+        raise HTTPException(400, "Invalid filename")
+    return cleaned
 
 
 def _project_dir(user_id: str, project_id: str) -> Path:
@@ -94,7 +120,7 @@ async def upload_asset(project_id: str,
                        user: dict = Depends(current_user)):
     project = await _ensure_project(project_id, user["user_id"])
 
-    safe = _safe_filename(file.filename or "upload")
+    safe = _sanitize_upload_filename(file.filename or "upload")
     kind = _kind_for(safe)
     if kind is None:
         raise HTTPException(

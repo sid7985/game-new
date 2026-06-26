@@ -10,9 +10,11 @@ import {
   Play,
   Pause,
   File as FileIcon,
+  Sparkle,
 } from "@phosphor-icons/react";
 import {
   deleteUserAsset,
+  generateAsset,
   uploadUserAsset,
   userAssetUrl,
 } from "../../lib/api";
@@ -132,6 +134,31 @@ export default function AssetManager({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
   const [dragOver, setDragOver] = useState(false);
+  const [generating, setGenerating] = useState(false);
+
+  const generateTexture = useCallback(async () => {
+    const prompt = window.prompt(
+      "Describe the texture or sprite you want AI to generate:",
+      "seamless mossy stone floor"
+    );
+    if (!prompt || generating) return;
+    setGenerating(true);
+    setError(null);
+    try {
+      const created = await generateAsset(project_id, {
+        type: "texture",
+        prompt: prompt.trim(),
+      });
+      const byName = new Map((assets || []).map((a) => [a.filename, a]));
+      byName.set(created.filename, created);
+      onAssetsChange(Array.from(byName.values()));
+    } catch (e) {
+      const detail = e?.response?.data?.detail || e?.message || "Generation failed";
+      setError(String(detail));
+    } finally {
+      setGenerating(false);
+    }
+  }, [project_id, assets, onAssetsChange, generating]);
 
   const uploadFiles = useCallback(
     async (files) => {
@@ -205,6 +232,11 @@ export default function AssetManager({
               uploading…
             </span>
           )}
+          {generating && (
+            <span className="text-[#FFB300] normal-case tracking-normal ml-2">
+              generating…
+            </span>
+          )}
           {error && (
             <span className="text-[#f87171] normal-case tracking-normal ml-2 max-w-md truncate">
               {error}
@@ -237,6 +269,22 @@ export default function AssetManager({
             </div>
             <div className="text-[9px] text-[#52525B] font-mono">
               png · jpg · glb · wav · mp3
+            </div>
+          </button>
+
+          <button
+            data-testid="asset-generate-button"
+            type="button"
+            onClick={generateTexture}
+            disabled={generating}
+            className="w-32 shrink-0 border border-dashed border-[#3F3F46] rounded-sm bg-[#141414] hover:bg-[#18181B] hover:border-[#FFB300] text-[#71717A] hover:text-[#FFB300] disabled:opacity-50 transition-colors flex flex-col items-center justify-center gap-2 cursor-pointer"
+          >
+            <Sparkle size={20} weight="duotone" />
+            <div className="text-[10px] uppercase tracking-widest font-mono leading-tight text-center">
+              {generating ? "Generating…" : "AI Generate"}
+            </div>
+            <div className="text-[9px] text-[#52525B] font-mono">
+              nano banana
             </div>
           </button>
           <input

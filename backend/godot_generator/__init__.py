@@ -1,11 +1,5 @@
 """
-Godot 4 deterministic project generator.
-
-This module translates a strict GameSceneSpec JSON object into a valid
-Godot 4 project (`.tscn` scene files + `.gd` GDScript files + `project.godot`),
-and packages it as a downloadable zip. The LLM is NEVER allowed to write
-.tscn text directly -- it can only produce JSON, which this hand-coded
-translator converts deterministically.
+Godot 4 deterministic project generator (public API).
 """
 
 from .schema import (
@@ -18,13 +12,19 @@ from .schema import (
 from .translator import (
     AssetRegistry,
     generate_tscn,
-    generate_project_godot,
 )
 from .project import (
+    build_project_files,
     generate_godot_project_zip,
     BUILTIN_GLB_DIR,
     BUILTIN_AUDIO_DIR,
     USER_ASSETS_ROOT,
+)
+from .deploy import (
+    generate_project_godot,
+    generate_export_presets,
+    generate_gitignore,
+    generate_readme,
 )
 
 __all__ = [
@@ -36,6 +36,10 @@ __all__ = [
     "parse_llm_payload",
     "generate_tscn",
     "generate_project_godot",
+    "generate_export_presets",
+    "generate_gitignore",
+    "generate_readme",
+    "build_project_files",
     "generate_godot_project_zip",
     "BUILTIN_GLB_DIR",
     "BUILTIN_AUDIO_DIR",

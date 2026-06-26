@@ -46,7 +46,16 @@ export default function TopBar({
           className="bg-[#478CBF] hover:bg-[#36729F] disabled:bg-[#27272A] disabled:text-[#52525B] text-white text-xs font-mono px-3 py-1.5 rounded-sm flex items-center gap-2 transition-colors uppercase tracking-wider"
         >
           <DownloadSimple size={12} weight="bold" />
-          {isExporting ? "Packaging…" : "Export to Godot"}
+          {isExporting ? "Packaging…" : "Download ZIP"}
+        </button>
+
+        <button
+          data-testid="deploy-github-button"
+          onClick={onDeployGithub}
+          className="bg-[#0E0E10] hover:bg-[#18181B] border border-[#27272A] hover:border-[#3F3F46] text-[#FAFAFA] text-xs font-mono px-3 py-1.5 rounded-sm flex items-center gap-2 transition-colors uppercase tracking-wider"
+        >
+          <GithubLogo size={12} weight="fill" />
+          Deploy to GitHub
         </button>
 
         {user && (

@@ -1,34 +1,47 @@
 """
-Project packaging: take a validated GameSceneSpec, run the translator,
-and produce a downloadable .zip with a valid Godot 4 project layout.
+Project packaging:
+  * `build_project_files(spec, project_id, user_filenames) -> dict[str, bytes]`
+    -- single source of truth for "what files should be in this project".
+  * `generate_godot_project_zip(...)` wraps that into a downloadable .zip.
 
-Now bundles:
-  - GLB models referenced by the scene  (assets/<name>.glb)
-  - Audio files referenced by the scene (assets/audio/<name>.wav|mp3)
-  - User-uploaded files referenced by   (assets/user/<name>)
+Layout produced:
+    project.godot
+    export_presets.cfg
+    .gitignore
+    README.md
+    scenes/main.tscn
+    scripts/main.gd
+    scripts/<id>.gd           one per node that had a script
+    assets/<glb>              only GLBs referenced by the scene
+    assets/audio/<wav|mp3>    only audio referenced by the scene
+    assets/user/<file>        only user uploads referenced by the scene
 """
 
 from __future__ import annotations
 import io
 import zipfile
 from pathlib import Path
-from typing import Iterable, Optional, Set
+from typing import Dict, Iterable, Optional, Set
 
 from .schema import (
     GameSceneSpec,
     SceneNode,
     GLB_ASSETS,
     PRIMITIVE_TYPES,
-    BUILTIN_AUDIO,
 )
 from .translator import (
     AssetRegistry,
     generate_tscn,
-    generate_project_godot,
     generate_default_gd_template,
 )
+from .deploy import (
+    generate_project_godot,
+    generate_export_presets,
+    generate_gitignore,
+    generate_readme,
+)
 
-# Built-in asset directories on the backend filesystem.
+
 BUILTIN_GLB_DIR = Path(__file__).parent.parent / "godot_assets"
 BUILTIN_AUDIO_DIR = Path(__file__).parent.parent / "godot_assets" / "audio"
 USER_ASSETS_ROOT = Path(__file__).parent.parent / "user_assets"
@@ -41,13 +54,10 @@ def _walk(node: SceneNode):
 
 
 def _collect_referenced_files(spec: GameSceneSpec) -> Set[str]:
-    """Every external filename the scene references (asset/texture/audio).
-    Excludes built-in primitives (cube/sphere/plane/...) since those have
-    no file on disk."""
+    """Every external filename the scene references."""
     refs: Set[str] = set()
     for top in spec.nodes:
         for n in _walk(top):
-            # asset can be a primitive name (skip) or a real file (keep)
             if n.asset and n.asset not in PRIMITIVE_TYPES:
                 refs.add(n.asset)
             if n.texture:
@@ -68,69 +78,64 @@ def _build_registry(project_id: Optional[str],
     )
 
 
+def build_project_files(
+    spec: GameSceneSpec,
+    project_id: Optional[str] = None,
+    user_filenames: Optional[Iterable[str]] = None,
+) -> Dict[str, bytes]:
+    """
+    Returns an ordered {arcname: bytes} dict suitable for zipping or for
+    batch-pushing to GitHub. Text files are utf-8 encoded; binary files
+    (referenced .glb/.wav/.png) are read verbatim.
+    """
+    registry = _build_registry(project_id, user_filenames)
+    tscn_text, scripts = generate_tscn(spec, registry)
+
+    files: Dict[str, bytes] = {}
+
+    # Top-level text files
+    files["project.godot"] = generate_project_godot(spec).encode("utf-8")
+    files["export_presets.cfg"] = generate_export_presets(spec).encode("utf-8")
+    files[".gitignore"] = generate_gitignore().encode("utf-8")
+    files["README.md"] = generate_readme(
+        spec.project_name, spec.description, spec.dimension
+    ).encode("utf-8")
+
+    # Scene + scripts
+    files["scenes/main.tscn"] = tscn_text.encode("utf-8")
+    files["scripts/main.gd"] = generate_default_gd_template(spec).encode("utf-8")
+    for filename, source in scripts.items():
+        files[f"scripts/{filename}"] = source.encode("utf-8")
+
+    # Referenced binary assets
+    for fname in sorted(_collect_referenced_files(spec)):
+        src_path, godot_path = registry.resolve(fname)
+        if not (src_path and godot_path and src_path.exists()):
+            files[f"assets/missing/{fname}.MISSING.txt"] = (
+                f"Asset '{fname}' was referenced by the scene but is not "
+                f"available on the server. Replace this file with the "
+                f"correct file before importing in Godot.\n"
+            ).encode("utf-8")
+            continue
+        arcname = (
+            godot_path[len("res://"):] if godot_path.startswith("res://") else godot_path
+        )
+        files[arcname] = src_path.read_bytes()
+
+    return files
+
+
 def generate_godot_project_zip(
     spec: GameSceneSpec,
     project_id: Optional[str] = None,
     user_filenames: Optional[Iterable[str]] = None,
 ) -> bytes:
-    """
-    Build a complete Godot 4 project as an in-memory zip.
-
-    Layout produced inside the zip:
-        project.godot
-        <SceneName>.tscn
-        scripts/main.gd
-        scripts/<id>.gd          one per node that had a script
-        assets/<glb>             only GLBs referenced by the scene
-        assets/audio/<wav|mp3>   only audio referenced by the scene
-        assets/user/<file>       only user uploads referenced by the scene
-        README.md
-    """
-    registry = _build_registry(project_id, user_filenames)
-    tscn_text, scripts = generate_tscn(spec, registry)
-    project_godot = generate_project_godot(spec)
-    referenced = _collect_referenced_files(spec)
-
+    """Build a complete Godot 4 project as an in-memory zip."""
+    files = build_project_files(spec, project_id, user_filenames)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("project.godot", project_godot)
-        z.writestr(f"{spec.scene_name}.tscn", tscn_text)
-        z.writestr("scripts/main.gd", generate_default_gd_template(spec))
-
-        for filename, source in scripts.items():
-            z.writestr(f"scripts/{filename}", source)
-
-        # Bundle referenced files using the registry as the source of truth.
-        for fname in sorted(referenced):
-            src_path, godot_path = registry.resolve(fname)
-            if not (src_path and godot_path and src_path.exists()):
-                # Reference exists but file is missing -- leave a breadcrumb
-                z.writestr(
-                    f"assets/missing/{fname}.MISSING.txt",
-                    f"Asset '{fname}' was referenced by the scene but is not "
-                    f"available on the server. Replace this file with the "
-                    f"correct file before importing in Godot.\n",
-                )
-                continue
-            # godot_path looks like "res://assets/...", strip "res://"
-            zip_path = godot_path[len("res://"):] if godot_path.startswith("res://") else godot_path
-            z.write(src_path, arcname=zip_path)
-
-        z.writestr(
-            "README.md",
-            (
-                f"# {spec.project_name}\n\n"
-                f"{spec.description or ''}\n\n"
-                f"**Dimension:** {spec.dimension}\n\n"
-                "Generated by **AI GameForge**.\n\n"
-                "## How to open\n"
-                "1. Install Godot 4.2+ (https://godotengine.org).\n"
-                "2. Open the Godot project manager and click *Import*.\n"
-                "3. Select `project.godot` from this folder.\n"
-                "4. Press **F5** to run the scene.\n"
-            ),
-        )
-
+        for arcname, data in files.items():
+            z.writestr(arcname, data)
     return buf.getvalue()
 
 
@@ -138,5 +143,6 @@ __all__ = [
     "BUILTIN_GLB_DIR",
     "BUILTIN_AUDIO_DIR",
     "USER_ASSETS_ROOT",
+    "build_project_files",
     "generate_godot_project_zip",
 ]
