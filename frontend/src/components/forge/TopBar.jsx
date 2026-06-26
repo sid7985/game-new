@@ -1,11 +1,12 @@
 import React from "react";
-import { DownloadSimple, SignOut, Cube } from "@phosphor-icons/react";
+import { DownloadSimple, SignOut, Cube, GithubLogo } from "@phosphor-icons/react";
 
 export default function TopBar({
   projectName,
   user,
   onExport,
   isExporting,
+  onDeployGithub,
   onLogout,
   onOpenDashboard,
 }) {

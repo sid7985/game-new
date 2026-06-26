@@ -155,7 +155,7 @@ export default function GithubDeployModal({ project_id, open, onClose }) {
                 className="bg-[#09090B] border border-[#27272A] focus:border-[#478CBF] rounded-sm px-3 py-2 text-sm text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none transition-colors font-mono"
               />
               <div className="text-[10px] text-[#52525B] mt-1">
-                Will create the repo if it doesn't exist.
+                Will create the repo if it doesn&apos;t exist.
               </div>
             </div>
 

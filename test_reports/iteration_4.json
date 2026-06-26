@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 4 (GitHub Deploy + Nano Banana texture generation) tested end-to-end. Backend: 10/11 PASSED, 1 XFAILED. Frontend: ALL 9 required testids mount in /forge/<pid>; GitHub deploy modal opens, prefills 'sid7985/game-new', submit disabled when PAT empty, becomes 'Pushing…' on submit, surfaces 'Invalid GitHub Personal Access Token.' in [data-testid=github-deploy-error] for a fake PAT, and closes via X. AI Generate button correctly intercepts window.prompt and fires POST /api/projects/<pid>/assets/generate. Regression: /api/auth/me, project CRUD, /api/generate-scene, /api/export/<pid> (zip), asset upload+list+delete and asset fetch (robot.glb + 404 for unknown query) all PASS. ONE REAL BUG: Nano Banana model id 'gemini-2.5-flash-image-preview' is rejected by Gemini API (404 NOT_FOUND), so POST /api/projects/<pid>/assets/generate always returns 502. This is a code defect (wrong/outdated model name), NOT a quota issue.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/projects/{pid}/assets/generate",
+        "issue": "Nano Banana call fails with 502 every time. Root cause: backend/asset_resolver.py uses NANO_BANANA_MODEL = 'gemini-2.5-flash-image-preview' which Gemini API rejects with 404 NOT_FOUND ('models/gemini-2.5-flash-image-preview is not found for API version v1beta, or is not supported for generateContent'). The litellm/emergentintegrations call to gemini/gemini-2.5-flash-image-preview is unsupported. Endpoint contract (filename, kind=image, size>0, source=generated) is therefore unreachable, and the frontend AI Generate button always surfaces a Cloudflare 502 to the user.",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {
+        "flow": "AssetManager AI Generate button",
+        "issue": "Button correctly fires the API call (verified via network capture). However, because the backend returns 502 for every call (see backend critical bug), the user sees the Cloudflare error string 'The origin web server returned an invalid or incomplete response to Cloud…' embedded in the asset manager header instead of a friendly toast. Once the model id is fixed, the flow should work, but consider catching non-JSON 5xx responses and showing 'AI generation temporarily unavailable' rather than the raw Cloudflare HTML message.",
+        "affected_selectors": ["[data-testid=asset-generate-button]"]
+      }
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_iteration4_github_and_nano.py",
+    "/app/test_reports/pytest/iteration4.xml"
+  ],
+  "action_items": [
+    "FIX (CRITICAL): /app/backend/asset_resolver.py line 44 — NANO_BANANA_MODEL = 'gemini-2.5-flash-image-preview' is not a valid Gemini model id (returns 404 from the v1beta API). Per Google's current public Nano Banana availability (Jan 2026), the correct identifier for image generation via Gemini is 'gemini-2.5-flash-image' (no '-preview' suffix). Update the constant, restart backend, and re-run TestAssetGenerateNanoBanana::test_generate_texture in /app/backend/tests/test_iteration4_github_and_nano.py to confirm. Backend log evidence: '/var/log/supervisor/backend.err.log' contains the litellm NotFoundError stack with the exact 404 response from Google.",
+    "UX (low): In AssetManager error path, parse only JSON {detail: …}; for non-JSON 5xx responses, fall back to 'AI generation temporarily unavailable' to avoid surfacing Cloudflare HTML in the panel header."
+  ],
+  "critical_code_review_comments": [
+    "asset_resolver.py: model id hard-coded. Once fixed, consider sourcing the model name from env (NANO_BANANA_MODEL) so future Gemini renames don't require a code deploy.",
+    "github_deploy.py: error mapping is solid — invalid PAT path correctly returns 401 'Invalid GitHub Personal Access Token.' (verified via test). PAT is not persisted to DB. Good.",
+    "GithubDeployModal.jsx: Submit button correctly disabled when PAT empty; uses sessionStorage (not localStorage) for PAT remember, which is the right choice. Error rendering via [data-testid=github-deploy-error] works as designed.",
+    "AssetManager AI Generate uses window.prompt — works for headless testing but is a poor UX. Consider a small modal with description + 'texture vs sprite' selector + Generate button before shipping to end users.",
+    "asset_resolver.fetch_asset substring matching ('robot' in 'robotic_thing') is permissive; if you ever add many catalog entries this could mis-match. Consider exact-match or longest-prefix matching."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_iteration4_github_and_nano.py (NEW - 11 tests covering auth/CRUD regression, scene gen + zip regression, asset upload regression, asset fetch curated catalog success+404, Nano Banana generate, GitHub deploy invalid PAT + Pydantic short-PAT validation)"
+  ],
+  "success_rate": {
+    "backend": "91% (10/11 — 1 critical bug: Nano Banana model id)",
+    "frontend": "100% (all 9 required testids mount; GitHub modal full flow including invalid-PAT error path verified; AI Generate button fires the API call correctly)"
+  },
+  "test_credentials": "session_token=test_session_1782440667499 (re-seeded at start of run via the mongosh snippet in /app/memory/test_credentials.md). Re-seed before next iteration.",
+  "seed_data_creation": "Multiple TEST_-prefixed projects created via the seeded session and cleaned up by module fixture teardown. The screenshot used pre-existing proj_ff3de2b3ce5b (untouched).",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Only one real bug remains in this iteration: NANO_BANANA_MODEL constant in /app/backend/asset_resolver.py needs to be 'gemini-2.5-flash-image' (drop '-preview'). After main agent fixes it, re-run pytest /app/backend/tests/test_iteration4_github_and_nano.py::TestAssetGenerateNanoBanana — it currently XFAILs on the 502; once the model id is correct, it should PASS in 15-40s. Everything else in this iteration (GitHub deploy auth validation, frontend modal, AI Generate button wiring) is verified working. Carryover bugs from iteration 3 (path-traversal upload rejection + node.texture not honored in 3D tscn export) are unchanged here — those are separate from the iteration-4 scope.",
+  "rca of the issue": "BUG RCA (Nano Banana 502): In /app/backend/asset_resolver.py:44, NANO_BANANA_MODEL = 'gemini-2.5-flash-image-preview'. emergentintegrations.LlmChat sends 'gemini/gemini-2.5-flash-image-preview' to litellm, which forwards to Google v1beta. Google responds 404 NOT_FOUND ('models/gemini-2.5-flash-image-preview is not found for API version v1beta'). The backend catches the ChatError and re-raises HTTPException(502). Reproduction: POST /api/projects/<pid>/assets/generate with body {type:'texture', prompt:'seamless mossy stone floor'} and a valid session token. Mitigation: change the model id to 'gemini-2.5-flash-image' (Google's current GA name for Nano Banana). The full backend traceback is in /var/log/supervisor/backend.err.log (search for 'asset_resolver.py' or 'gemini-2.5-flash-image-preview'). NOTE: the original_problem_statement said 'do not consider quota a code defect' — this is explicitly NOT a quota issue; the model id itself is wrong, so this is a code defect and the endpoint is non-functional in its current form."
+}
