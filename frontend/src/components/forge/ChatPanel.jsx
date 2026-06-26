@@ -103,7 +103,7 @@ export default function ChatPanel({ history, onSubmit, isLoading }) {
 
       <form
         onSubmit={handleSubmit}
-        className="mx-4 mb-4 bg-[#09090B] border border-[#27272A] rounded-md p-2 flex items-center gap-2 focus-within:border-[#478CBF] transition-colors"
+        className="mx-4 mb-14 bg-[#09090B] border border-[#27272A] rounded-md p-2 flex items-center gap-2 focus-within:border-[#478CBF] transition-colors"
         data-testid="chat-form"
       >
         <textarea
